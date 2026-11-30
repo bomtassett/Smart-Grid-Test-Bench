@@ -2,7 +2,7 @@
  * THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
  * Engineer:  Thomas Bassett
  * Created:   2026-11-14
- * Modified:  2026-11-22
+ * Modified:  2026-11-28
  *
  * Project:   Smart Grid Test Bench
  * Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -57,6 +57,12 @@ typedef struct {
     uint16_t   time_set_w[2];                /* time set by host, as two words */
     uint16_t   ctrl;                         /* control word */
     uint16_t   cal_w[REG_CAL_CHANNELS][4];   /* calibration words per channel */
+    uint16_t   rec_page;                     /* page of fault record shown in record window */
+
+    /* event block and fault record */
+    uint16_t   evt[IR_EVT_WORDS];            /* event block, as words */
+    uint16_t (*rec_read)(void *ctx, uint32_t first, uint16_t count, uint16_t *out);   /* copy words of fault record; NULL = no record */
+    void      *rec_ctx;                      /* context of rec_read */
 
     /* requests from host writes */
     bool       time_set_pending;       /* true = time set was received */
@@ -87,6 +93,12 @@ float node_regs_cal_offset(const node_regs_t *r, uint8_t channel);
 
 /* set calibration gain and offset of channel. */
 void  node_regs_set_cal(node_regs_t *r, uint8_t channel, float gain, float offset);
+
+/* store 16-bit value of event block @ input reg addr. */
+void node_regs_set_evt16(node_regs_t *r, uint16_t addr, uint16_t v);
+
+/* store 32-bit value of event block @ input reg addr, high word first. */
+void node_regs_set_evt32(node_regs_t *r, uint16_t addr, uint32_t v);
 
 /* return node time last set by host (ms). */
 uint32_t node_regs_time_set(const node_regs_t *r);
