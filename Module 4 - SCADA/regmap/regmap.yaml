@@ -1,7 +1,7 @@
 # THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 # Engineer:  Thomas Bassett
 # Created:   2026-11-18
-# Modified:  2026-11-22 (v0.2)
+# Modified:  2026-11-28 (v0.3)
 #
 # Project:   Smart Grid Test Bench
 # Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -17,8 +17,8 @@
 #            "ok" [+]; "nok" [x].
 
 meta:
-  version: "0.2"
-  date: "2026-11-22"
+  version: "0.3"
+  date: "2026-11-28"
   source: "ICD-2 revision 0.4, section 2.4, and ICD-6 revision 0.3, section 6.4"
 
 segments:
@@ -65,11 +65,34 @@ node:
   energy_base: 82
   energy_field: {qty: E, type: u32, scale: 0.001, unit: Wh, rate_hz: 1, desc: "Cumulative energy"}
 
+  # fault record + controller link (ICD-4 relay); read on event, outside 10 Hz and 1 Hz reads. PROVISIONAL (D-28)
+  # record = stream of 16-bit words (firmware/lib/capture/capture.h); window shows words
+  # {REC_PAGE * words, +words} of stream; word past end of stream reads 0.
+  event:
+    - {name: REC_STATE,     addr: 200, type: u16, desc: "Fault record state: 0 idle, 1 armed, 2 recording, 3 ready"}
+    - {name: REC_COUNT,     addr: 201, type: u16, desc: "Fault records completed since start-up"}
+    - {name: REC_WORDS,     addr: 202, type: u32, desc: "Length of the ready fault record in words; 0 when none is ready"}
+    - {name: REC_TRIP_TIME, addr: 204, type: u32, unit: ms, desc: "Node time of the latest TRIP edge"}
+    - {name: TRIP_COUNT,    addr: 206, type: u16, desc: "TRIP edges seen since start-up"}
+    - {name: LINK_STATUS,   addr: 207, type: u16, desc: "Controller link: bit 0 frame received, bit 1 stale"}
+    - {name: LINK_SEQ,      addr: 208, type: u16, desc: "Heartbeat of the latest controller frame"}
+    - {name: SW_STATE,      addr: 209, type: u16, desc: "Switch states of the latest controller frame"}
+    - {name: TRIP_EVT,      addr: 210, type: u16, desc: "Trip event"}
+    - {name: FAULT_TYPE,    addr: 211, type: u16, desc: "Fault type: 0 none, 1 short, 2 open, 3 intermittent, 4 overload"}
+    - {name: FLISR_STATE,   addr: 212, type: u16, desc: "FLISR state"}
+    - {name: REASON,        addr: 213, type: u16, desc: "Reason code"}
+    - {name: DONOR,         addr: 214, type: u16, desc: "Donor switchyard of the restoration"}
+    - {name: ALARMS,        addr: 215, type: u16, desc: "Controller alarm flags"}
+    - {name: RESTORE_MS,    addr: 216, type: u32, unit: ms, desc: "Duration of the restoration"}
+    - {name: CTRL_TIME,     addr: 218, type: u32, unit: ms, desc: "Controller time of the latest state change"}
+  rec_window: {base: 256, words: 120}
+
   # holding regs; read w/ FC 03, write w/ FC 06 or FC 16.
   holding:
     - {name: TIME_SET,     addr: 100, type: u32, unit: ms, desc: "Node time set, written by the host at 1 Hz"}
     - {name: ENERGY_RESET, addr: 102, type: u16, desc: "Energy reset, bit i resets point i; self-clearing"}
     - {name: CTRL,         addr: 150, type: u16, desc: "Control word"}
+    - {name: REC_PAGE,     addr: 151, type: u16, desc: "Page of the fault record shown in the record window"}
   ctrl_bits:
     - {name: SAMPLE_EN,  bit: 0, desc: "Sampling enable"}
     - {name: REC_ARM,    bit: 1, desc: "Fault record arm"}
