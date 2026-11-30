@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-22
+Modified:  2026-11-29
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -99,9 +99,15 @@ def main():
         mk = lambda n, r, pw: c.post("/api/users", headers=admin, json={"name": n, "role": r, "password": pw, "confirm": True})
         check(mk("viewer1", "Viewer", "viewer-pass").status_code == 200 and mk("oper1", "Operator", "oper-pass-1").status_code == 200, "users created")
         check(mk("oper1", "Operator", "oper-pass-1").status_code == 409 and mk("x", "Operator", "short").status_code == 422, "duplicate and weak password refused")
-        _, viewer = login("viewer1", "viewer-pass")
-        _, oper = login("oper1", "oper-pass-1")
+        vcode, viewer = login("viewer1", "viewer-pass")
+        ocode, oper = login("oper1", "oper-pass-1")
         c.cookies.clear()
+        check(vcode == 200 and ocode == 200, f"logins of new accounts: Viewer {vcode}, Operator {ocode}")
+        if viewer is None or oper is None:  # steps below need both sessions
+            rows = sqlite3.connect(db).execute("SELECT name, role, active, failed_count, locked_until FROM user").fetchall()
+            print("login refused for a new account; test stopped. Accounts:", rows)
+            print(f"{checks} checks, {fails} failed")
+            return 1
         check(login("viewer1", "wrong")[0] == 401, "wrong password")
         c.cookies.clear()
 
