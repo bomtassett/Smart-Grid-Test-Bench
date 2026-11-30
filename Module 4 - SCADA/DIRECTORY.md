@@ -23,7 +23,7 @@ Lists all package files and test cases, with short descriptions.
 | File | Content |
 | --- | --- |
 | `README.md` | Summary, layout, and commands |
-| `DIRECTORY.md` |
+| `DIRECTORY.md` | This document |
 | `Makefile` | Build and test targets |
 | `requirements.txt` | Python packages |
 | `.gitignore` | Git ignore list |
@@ -70,6 +70,7 @@ Lists all package files and test cases, with short descriptions.
 | `board_lock.h` | Register lock |
 | `main.c` | Start-up, main loop, console report, and fault handler |
 | `lcu_main.c` | Stand-in load control unit (ICD-6) |
+| `link.c` | TRIP input (PB4) and controller link receiver (USART1; ICD-4) |
 | `clock.c` | System clock |
 | `sampling.c` | Sampling engine (TIM6, ADC1 and ADC2 in dual mode, DMA) |
 | `rs485.c` | RS-485 driver (USART3) |
@@ -95,6 +96,7 @@ Lists all package files and test cases, with short descriptions.
 | `config_demo2.yaml` | Demo 2 bench host configuration |
 | `sgtb_modbus.py` | Modbus RTU master and tag decoder |
 | `poller.py` | Host poller: nodes, timestamps, live tier, alarms, and load commands |
+| `events.py` | Event reader: trip events and fault records of nodes |
 | `demand.py` | Demand and shedding controller |
 | `api.py` | Supervisory API (ICD-3) |
 | `historian.py` | SQLite historian |
@@ -115,6 +117,7 @@ Lists all package files and test cases, with short descriptions.
 | `test_host.py` | Host poller and historian in the simulator |
 | `test_api.py` | API and demand controller in the simulator |
 | `test_tools.py` | Bench tools in the simulator |
+| `test_events.py` | Trip event and fault record, from node to event API |
 | `emu_nucleo.py` | Node images on a Cortex-M4 emulator (`make emu`) |
 | `emu_lcu.py` | Demo 2 Module 3 stand-in controller image on the emulator (`make emu`) |
 
@@ -131,7 +134,7 @@ Demo 2: Proof of Concept Test Cases
 | 5 | Line drop and loss | `host/poller.py`, `host/config_demo2.yaml` |
 | 6 | Live data and generation versus consumption | `host/api.py`, `host/poller.py`; `tools/icd3_client.py` |
 | 7 | Automatic load shedding | `host/demand.py`, `host/api.py`; board `lcu_main.c`; `tools/icd3_client.py`, `tools/store_export.py` |
-| 8 | Fault record and historian | `capture/capture.*`, `icd4/icd4.*`, `node/node_app.*`, `host/historian.py` |
-| 9 | Fail-safe operation | `host/poller.py`, `meter/meter.*`, `capture/capture.*`; board `nv.c` |
+| 8 | Fault record and historian | `capture/capture.*`, `icd4/icd4.*`, `node/node_app.*`, `regs/node_regs.*`, `host/events.py`, `host/api.py`, `host/historian.py`; board `link.c`; `tools/icd3_client.py` |
+| 9 | Fail-safe operation | `host/poller.py`, `host/events.py`, `meter/meter.*`, `capture/capture.*`; board `nv.c`; `tools/icd3_client.py` |
 | 10 | Authorized access | `host/api.py`, `host/historian.py`; `tools/icd3_client.py`, `tools/store_export.py` |
 | 11 | Third-party access and handover | `tools/conformance.py`, `tools/store_export.py`, `tests/crosscheck.py`, `host/historian.py`, `host/config.yaml` |
