@@ -2,7 +2,7 @@
  * THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
  * Engineer:  Thomas Bassett
  * Created:   2026-11-20
- * Modified:  2026-11-22
+ * Modified:  2026-11-28
  *
  * Project:   Smart Grid Test Bench
  * Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -147,6 +147,12 @@ static void report(void)
         char b[5] = {hex[(st >> 12) & 15u], hex[(st >> 8) & 15u], hex[(st >> 4) & 15u], hex[st & 15u], '\0'};
         dbg_puts(b);
     }
+    dbg_puts(" trip ");
+    dbg_u32(g_node.trips);
+    dbg_puts(" link ");
+    dbg_u32(g_node.link.frames);
+    dbg_puts(" lerr ");
+    dbg_u32(g_diag.link_errors);
     dbg_puts("\n");
 }
 
@@ -176,6 +182,7 @@ int main(void)
 
     sampling_init();
     rs485_init();
+    link_init();
     SysTick_Config(SYSCLK_HZ / 1000u);
     NVIC_SetPriority(SysTick_IRQn, PRIO_TICK);
     sampling_start();
@@ -191,6 +198,16 @@ int main(void)
             } else {
                 rs485_release();
             }
+        }
+
+        /* controller frame (ICD-4) */
+        const uint8_t *cf;
+        size_t cn;
+        if (link_frame(&cf, &cn)) {
+            if (!node_app_icd4_rx(&g_node, cf, cn)) {
+                g_diag.link_errors++;
+            }
+            link_release();
         }
 
         /* host writes */
