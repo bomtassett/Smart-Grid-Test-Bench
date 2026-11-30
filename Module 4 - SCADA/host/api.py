@@ -2,7 +2,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-22
+Modified:  2026-11-30
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -30,6 +30,7 @@ import io
 import os
 import secrets
 import sqlite3
+import struct
 import threading
 import time
 from datetime import datetime, timezone
@@ -342,10 +343,79 @@ def create_app(poller, admin_password=None):
         return PlainTextResponse(buf.getvalue(), media_type="text/csv",
                                  headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
+    def iso(ts):
+        """return time stamp (ms UTC) as ISO 8601 text."""
+        return datetime.fromtimestamp(ts / 1000, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    def event_row(event_id):
+        """return stored event, or raise 404."""
+        rows = st.q("SELECT * FROM event WHERE event_id=?", event_id)
+        if not rows:
+            raise HTTPException(404, "no such event")
+        return dict(rows[0], time=iso(rows[0]["ts"]))
+
+    def clip_rows(event_id):
+        """return clip of event as (description, list of (offset, ts, V, I)), or (None, [])."""
+        rows = st.q("SELECT * FROM clip WHERE event_id=?", event_id)
+        if not rows:
+            return None, []
+        c, ts0 = rows[0], st.q("SELECT ts FROM event WHERE event_id=?", event_id)[0]["ts"]
+        v, i = struct.unpack(f"<{c['n']}h", c["v"]), struct.unpack(f"<{c['n']}h", c["i"])
+        desc = dict(point=c["point"], sample_rate_hz=c["fs"], samples=c["n"], samples_before_trip=c["pre"], flags=c["flags"])
+        return desc, [(k - c["pre"], ts0 + 1000.0 * (k - c["pre"]) / c["fs"], v[k] * c["v_lsb"], i[k] * c["i_lsb"]) for k in range(c["n"])]
+
     @app.get("/api/events")
-    def events(s=Depends(need("Viewer"))):
-        """return fault events."""
-        return []  # EVENT rows will arrive w/ trip capture and ICD-4 link
+    def events(limit: int = 100, s=Depends(need("Viewer"))):
+        """return fault events, latest first. PROVISIONAL (D-58)."""
+        return [dict(r, time=iso(r["ts"])) for r in st.q("SELECT * FROM event ORDER BY ts DESC, event_id DESC LIMIT ?", max(1, min(limit, 1000)))]
+
+    @app.get("/api/events/{event_id}")
+    def event(event_id: int, s=Depends(need("Viewer"))):
+        """return one event w/ its capture: rows per point, and clip."""
+        ev = event_row(event_id)
+        capture = {}
+        for r in st.q("SELECT point, mp, off, ts, vrms, irms, p, q, freq FROM capture WHERE event_id=? ORDER BY point, off", event_id):
+            capture.setdefault(r["point"], dict(mp=r["mp"], rows=[]))["rows"].append(
+                dict(offset_samples=r["off"], ts=r["ts"], vrms=r["vrms"], irms=r["irms"], p=r["p"], q=r["q"], freq=r["freq"]))
+        desc, samples = clip_rows(event_id)
+        clip = None if desc is None else dict(desc, v=[x[2] for x in samples], i=[x[3] for x in samples])
+        return dict(event=ev, capture=capture, clip=clip)
+
+    @app.get("/api/events/{event_id}/export")
+    def event_export(event_id: int, s=Depends(need("Viewer"))):
+        """export event as CSV: its attributes, its capture rows, and reference to its clip file."""
+        ev = event_row(event_id)
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["attribute", "value"])
+        for k, v in ev.items():
+            w.writerow([k, "" if v is None else v])
+        w.writerow([])
+        w.writerow(["ts", "point", "mp", "offset_samples", "vrms_V", "irms_A", "p_W", "q_var", "freq_Hz"])
+        rows = st.q("SELECT point, mp, off, ts, vrms, irms, p, q, freq FROM capture WHERE event_id=? ORDER BY point, off", event_id)
+        for r in rows:
+            w.writerow([iso(r["ts"]), r["point"], r["mp"] or "", r["off"], r["vrms"], r["irms"], r["p"], r["q"], r["freq"]])
+        w.writerow([])
+        w.writerow(["clip", f"/api/events/{event_id}/clip" if clip_rows(event_id)[0] else ""])
+        audit(s["user"], "export", f"event {event_id}", None, None, f"{len(rows)} rows")
+        return PlainTextResponse(buf.getvalue(), media_type="text/csv",
+                                 headers={"Content-Disposition": f'attachment; filename="event_{event_id}.csv"'})
+
+    @app.get("/api/events/{event_id}/clip")
+    def event_clip(event_id: int, s=Depends(need("Viewer"))):
+        """export clip of event as CSV: raw samples of one point around trip."""
+        event_row(event_id)
+        desc, samples = clip_rows(event_id)
+        if desc is None:
+            raise HTTPException(404, "event has no clip")
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["ts", "point", "offset_samples", "v_V", "i_A"])
+        for off, ts, v, i in samples:
+            w.writerow([iso(ts), desc["point"], off, round(v, 4), round(i, 5)])
+        audit(s["user"], "export", f"event {event_id} clip", None, None, f"{len(samples)} rows")
+        return PlainTextResponse(buf.getvalue(), media_type="text/csv",
+                                 headers={"Content-Disposition": f'attachment; filename="event_{event_id}_clip.csv"'})
 
     # ---------------------------------------------------------------- alarms
     @app.get("/api/alarms")
