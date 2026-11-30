@@ -2,7 +2,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-22
+Modified:  2026-11-30
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -53,6 +53,17 @@ CREATE TABLE IF NOT EXISTS user (
 CREATE TABLE IF NOT EXISTS config (
     key TEXT PRIMARY KEY, value REAL NOT NULL, unit TEXT, min REAL, max REAL, "default" REAL,
     changed_at INTEGER, changed_by TEXT);
+CREATE TABLE IF NOT EXISTS event (
+    event_id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, node TEXT NOT NULL, branch TEXT, node_trip_ms INTEGER,
+    source TEXT, detected_at INTEGER NOT NULL, capture_state TEXT NOT NULL, pre_s REAL, post_s REAL, link TEXT,
+    fault_type INTEGER, type TEXT, location TEXT, result TEXT, reason INTEGER, sw_state INTEGER, trip_evt INTEGER,
+    flisr_state INTEGER, donor INTEGER, restore_ms INTEGER, alarms INTEGER);
+CREATE TABLE IF NOT EXISTS capture (
+    event_id INTEGER NOT NULL, point TEXT NOT NULL, mp TEXT, off INTEGER NOT NULL, ts INTEGER NOT NULL,
+    vrms REAL, irms REAL, p REAL, q REAL, freq REAL, PRIMARY KEY (event_id, point, off)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS clip (
+    event_id INTEGER PRIMARY KEY, point TEXT, fs REAL, pre INTEGER, n INTEGER, v_lsb REAL, i_lsb REAL,
+    v BLOB, i BLOB, flags INTEGER);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS alarm_open ON alarm (cleared_at) WHERE cleared_at IS NULL;
 """
