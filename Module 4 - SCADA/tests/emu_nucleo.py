@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-20
-Modified:  2026-11-22
+Modified:  2026-11-30
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -41,6 +41,7 @@ NV_BASE, NV_END = 0x0807C000, 0x08080000
 
 RCC, FLASHR, PWR = 0x40021000, 0x40022000, 0x40007000
 USART3, LPUART1, TIM6 = 0x40004800, 0x40008000, 0x40001000
+USART1, EXTI, SYSCFG = 0x40013800, 0x40010400, 0x40010000
 DMA1, DMAMUX1 = 0x40020000, 0x40020800
 GPIOA, GPIOB, GPIOC = 0x48000000, 0x48000400, 0x48000800
 ADC1, ADC2, ADC12C = 0x50000000, 0x50000100, 0x50000300
@@ -48,6 +49,11 @@ ADC1, ADC2, ADC12C = 0x50000000, 0x50000100, 0x50000300
 F_SYS = 170e6           # system clock (Hz)
 F_SCAN = F_SYS / 2767   # converter triggers per second
 T_CONV = 60.0 / 42.5e6  # conversion time (s)
+
+def ctrl_frame(seq, fault_type=0, sw=0, trip_evt=0, flisr=0, reason=0, donor=0, restore_ms=0, alarms=0, t_ms=0):
+    """return controller frame of ICD-4 (32 bytes, low byte first, CRC-16 last)."""
+    body = struct.pack("<HIHBBB3fBBIB", seq, t_ms, sw, trip_evt, fault_type, flisr, 0.0, 0.0, 0.0, reason, donor, restore_ms, alarms)
+    return body + struct.pack("<H", crc16(body))
 
 def crc16(data):
     """return CRC-16 of block of bytes."""
@@ -79,13 +85,15 @@ class Signal:
 
 class Node:
     """one emulated node."""
+    IMAGE = "m4node_{node}"  # image file name, w/o extension
+
     def __init__(self, node, signals, extra="", flash=None, seed=1):
         """build image if needed, and load it into emulator."""
         self.node, self.signals = node, signals
         out = os.path.join("build", "emu_" + node + ("_fast" if extra else ""))
         subprocess.run(["make", "-s", "-C", BOARD, f"NODE={node}", f"OUT={out}", f"EXTRA={extra}", "all"],
                        check=True, stdout=subprocess.DEVNULL)
-        elf = os.path.join(BOARD, out, f"m4node_{node}.elf")
+        elf = os.path.join(BOARD, out, self.IMAGE.format(node=node) + ".elf")
         self.sym = {}
         for line in subprocess.run(["arm-none-eabi-nm", elf], capture_output=True, text=True, check=True).stdout.splitlines():
             a, _, n = line.split()
@@ -120,7 +128,8 @@ class Node:
                      (PWR + 0x80, 0x100), (GPIOA, 0xABFFFFFF), (GPIOB, 0xFFFFFEBF), (GPIOC, 0xFFFFFFFF)]:
             self.w32(a, v)
         self.sh = {FLASHR + 0x10: 0, FLASHR + 0x14: 0xC0000000, USART3 + 0x1C: 0xC0, DMA1: 0, ADC1: 0, ADC2: 0}
-        for lo, hi in [(0x40000000, 0x4002FFFF), (0x48000000, 0x48001FFF), (0x50000000, 0x50000FFF)]:
+        self.nvic_en = {}  # interrupt set-enable words written, by address
+        for lo, hi in [(0x40000000, 0x4002FFFF), (0x48000000, 0x48001FFF), (0x50000000, 0x50000FFF), (0xE000E100, 0xE000E11F)]:
             uc.hook_add(UC_HOOK_MEM_WRITE, self.on_write, begin=lo, end=hi)
             uc.hook_add(UC_HOOK_MEM_READ, self.on_read, begin=lo, end=hi)
         uc.hook_add(UC_HOOK_MEM_WRITE, self.on_flash_write, begin=FLASH, end=FLASH + FLASH_SIZE - 1)
@@ -179,6 +188,9 @@ class Node:
             if a == -1:
                 sh[USART3 + 0x1C] &= ~0x20
                 self.w32(USART3 + 0x1C, sh[USART3 + 0x1C])
+            elif 0xE000E100 <= a <= 0xE000E11F:   # NVIC set-enable: bits written as 1 are added
+                self.nvic_en[a] = self.nvic_en.get(a, 0) | v
+                self.w32(a, self.nvic_en[a])
             elif a == RCC:
                 v = (v & ~0x02020400) | ((v & 0x10000) << 1) | ((v & 0x100) << 2) | ((v & 0x1000000) << 1)
                 self.w32(a, v)
@@ -342,6 +354,30 @@ class Node:
         for _ in range(int(seconds * F_SCAN / 16)):
             self.step()
 
+    def trip(self):
+        """deliver one rising edge on TRIP input (PB4), as EXTI line 4 would."""
+        self.w32(EXTI + 0x14, self.r32(EXTI + 0x14) | 0x10)
+        self.irq("EXTI4_IRQHandler")
+        self.w32(EXTI + 0x14, self.r32(EXTI + 0x14) & ~0x10)   # pending bit is cleared by handler's write of 1
+        self.step()
+
+    def link_rx(self, frame, framing_error_at=None):
+        """deliver one controller frame (ICD-4) on USART1, then receiver timeout."""
+        for k, b in enumerate(frame):
+            self.w32(USART1 + 0x24, b)
+            self.w32(USART1 + 0x1C, 0xC0 | (0x22 if k == framing_error_at else 0x20))
+            self.irq("USART1_IRQHandler")
+        self.w32(USART1 + 0x1C, 0xC0 | 0x800)
+        self.irq("USART1_IRQHandler")
+        self.w32(USART1 + 0x1C, 0xC0)
+        self.run_main()
+
+    def event(self):
+        """return event block (IR 200 to 219) as dict."""
+        names = ("state", "count", "words", "trip_ms", "trips", "link", "seq", "sw", "trip_evt", "type", "flisr", "reason", "donor",
+                 "alarms", "restore_ms", "ctrl_ms")
+        return dict(zip(names, struct.unpack(">HHIIHHHHHHHHHHII", struct.pack(">20H", *self.read_ir(200, 20)))))
+
     def glitch(self):
         """flag framing error w/ no char, as spike on idle bus may cause."""
         self.sh[USART3 + 0x1C] |= 0x2
@@ -485,6 +521,12 @@ def check_registers(c, n, pairs):
          "priorities: USART3 0, DMA1 channel 1 at 1, SysTick 2, LPUART1 3")
     en = lambda irq: n.r32(0xE000E100 + 4 * (irq // 32)) >> (irq % 32) & 1
     c.ok(en(39) and en(11) and en(91), "the three peripheral interrupts are enabled")
+    c.ok((n.r32(GPIOB) >> 8) & 3 == 0 and (n.r32(GPIOB + 0x0C) >> 8) & 3 == 2 and n.r32(SYSCFG + 0x0C) & 0xF == 1
+         and n.r32(EXTI + 0x08) & 0x10 and not n.r32(EXTI + 0x0C) & 0x10 and n.r32(EXTI) & 0x10 and en(10) and ipr(10) == 1,
+         "TRIP: PB4 input w/ pull-down on EXTI line 4, rising edge only, interrupt on at priority 1")
+    c.ok(n.r32(USART1 + 0x0C) == 1476 and n.r32(USART1 + 0x14) & 0xFFFFFF == 35 and n.r32(USART1) & 0x0400002D == 0x04000025
+         and not n.r32(USART1) & 0x8 and (n.r32(GPIOC) >> 10) & 3 == 2 and (n.r32(GPIOC + 0x20) >> 20) & 0xF == 7 and en(37) and ipr(37) == 0,
+         "controller link: USART1 receive only on PC5 (AF7), 115 200 bit/s, timeout 35 bit times, interrupt on at priority 0")
 
 def main():
     """run emulated test."""
@@ -499,7 +541,7 @@ def main():
     c.ok("no calibration stored" in text and "energy starts at zero" in text, "banner: blank store reported")
     st = n.read_ir(0, 4) + n.read_ir(80, 2)
     c.ok(st[0] & 1 and not st[0] & 2 and not st[0] & 0xC, f"status 0x{st[0]:04X}: sampling, calibration not valid, no over-range, no fault")
-    c.ok(st[1] == 2 and abs(((st[2] << 16) | st[3]) - 2500) < 150 and st[4] == 2 and st[5] == 0, f"heartbeat {st[1]}, node time {(st[2] << 16) | st[3]} ms, firmware 0x{st[4]:04X}")
+    c.ok(st[1] == 2 and abs(((st[2] << 16) | st[3]) - 2500) < 150 and st[4] == 3 and st[5] == 0, f"heartbeat {st[1]}, node time {(st[2] << 16) | st[3]} ms, firmware 0x{st[4]:04X}")
     print("measurement through the whole chain (synthetic converter codes to Modbus registers)")
     sig = src_signals()
     for p, s in enumerate(sig):
@@ -523,8 +565,13 @@ def main():
     c.ok(True, "frame for another address: no reply")
     n.request(struct.pack(">BBHH", 1, 4, 0, 5), expect_reply=False, garble=True)
     c.ok(True, "frame with a bad CRC: no reply")
-    r = n.request(struct.pack(">BBHH", 1, 4, 300, 2))
+    r = n.request(struct.pack(">BBHH", 1, 4, 400, 2))
     c.ok(r[1] == 0x84 and r[2] == 2, "unmapped register: exception 2")
+    r = n.request(struct.pack(">BBHH", 1, 4, 200, 20))
+    ev = struct.unpack(">HHIIHH", r[3:19]) if r[1] == 4 and r[2] == 40 else ()
+    c.ok(ev == (1, 0, 0, 0, 0, 2), f"event block: fault record armed, none completed, no TRIP edge, no controller frame {ev}")
+    r = n.request(struct.pack(">BBHH", 1, 4, 256, 120))
+    c.ok(r[1] == 4 and r[2] == 240 and not any(r[3:243]), "record window: 120 registers in one read, 0 w/ no record")
     r = n.read_ir(0, 5)
     c.ok(r[0] & 1, "node answers again afterwards")
     n.request(struct.pack(">BBHH", 1, 4, 0, 5), expect_reply=False, framing_error_at=3)
@@ -594,6 +641,54 @@ def main():
         c.near(m["p"], g.vrms * g.irms * math.cos(math.radians(g.lag_deg)), g.vrms * g.irms * 0.008, f"point {p} active power, W")
     r = s.request(struct.pack(">BBHH", 2, 4, 4 + 32, 16))
     c.ok(r[1] == 0x84, "point 2 does not exist on a switchyard node: exception")
+
+    print("controller link and TRIP input (testing plan Case 8)")
+    e = s.event()
+    c.ok(e["state"] == 1 and e["trips"] == 0 and e["link"] == 2, f"before: fault record armed, no TRIP edge, no controller frame")
+    s.link_rx(ctrl_frame(7, fault_type=1, sw=3, trip_evt=1, flisr=2, reason=5))
+    e = s.event()
+    c.ok(e["link"] == 1 and (e["seq"], e["type"], e["sw"], e["trip_evt"], e["flisr"], e["reason"]) == (7, 1, 3, 1, 2, 5),
+         "controller frame on USART1 published in event block")
+    bad = bytearray(ctrl_frame(8, fault_type=2))
+    bad[5] ^= 0x10
+    s.link_rx(bytes(bad))
+    s.link_rx(ctrl_frame(9, fault_type=2)[:-3])
+    s.link_rx(ctrl_frame(10, fault_type=2), framing_error_at=4)
+    e = s.event()
+    errs = struct.unpack("<I", s.uc.mem_read(s.sym["g_diag"] + 12, 4))[0]
+    c.ok(e["seq"] == 7 and e["type"] == 1 and errs == 3, f"frames w/ bad CRC, short length, and framing error dropped and counted ({errs})")
+    s.link_rx(ctrl_frame(11, fault_type=1, sw=3, trip_evt=1, flisr=4, reason=11, donor=2, restore_ms=612))
+    c.ok(s.event()["seq"] == 11 and s.event()["restore_ms"] == 612, "link receives again afterwards")
+    s.run(0.4)
+    c.ok(s.event()["link"] == 3, "link stale 300 ms after last frame")
+    t0 = s.read_ir(2, 2)
+    s.trip()
+    e = s.event()
+    c.ok(e["trips"] == 1 and e["state"] == 2 and 0 <= e["trip_ms"] - ((t0[0] << 16) | t0[1]) < 200,
+         f"TRIP edge counted and time-stamped; record in progress (trip at {e['trip_ms']} ms)")
+    s.trip()
+    c.ok(s.event()["trips"] == 1, "second edge within 100 ms ignored")
+    s.run(2.2)
+    e = s.event()
+    c.ok(e["state"] == 3 and e["count"] == 1 and e["words"] == 16 + 12 * 2 * 132 + 2 * 768 and s.read_ir(0, 1)[0] & 0x10,
+         f"record ready 2 s after trip: {e['words']} words; REC_READY set")
+    w = s.read_ir(256, 120)
+    c.ok(w[0] == 0x5243 and w[1] == 2 and w[2] == 2 and ((w[4] << 16) | w[5]) == e["trip_ms"] and w[7] == 768 and w[8] == 192 and w[11] == w[12] == 132,
+         "record window, page 0: header of record w/ trip time, 132 rows per point, clip of 768 samples")
+    v = struct.unpack(">f", struct.pack(">2H", w[16 + 12 + 2], w[16 + 12 + 3]))[0]
+    c.near(v, sy_signals()[0].vrms, 0.05, "first rows of record: voltage of point 0, V")
+    s.write_hr(151, [39])
+    w = s.read_ir(256, 120)
+    c.ok(any(w[:40]) and not any(w[40:]), "record window, last page: 40 words of clip, then 0")
+    s.trip()
+    c.ok(s.event()["trips"] == 2 and s.event()["state"] == 3, "later edge counted; held record kept")
+    s.write_hr(150, [1])
+    s.write_hr(150, [3])
+    s.run(0.05)
+    c.ok(s.event()["state"] == 1 and s.event()["words"] == 0, "record discarded and armed again by control word")
+    s.run(1.1)
+    last = [l for l in s.console.decode(errors="replace").replace("\r", "").splitlines() if l.startswith("t ")][-1]
+    c.ok(last.endswith(" trip 2 link 2 lerr 3"), f"console status line: TRIP edges, controller frames, and link errors ({last[-21:].strip()})")
     c.ok(not s.problems, "no register-model violations" + (": " + "; ".join(s.problems[:4]) if s.problems else ""))
 
     print(f"\n{c.n - c.bad} of {c.n} checks passed")
