@@ -11,7 +11,7 @@ File:      Supervisory API (ICD-3).
 
 Purpose:   Provides a data interface between host and system users on M3's HMI screen.
            Users ("clients") send logins, commands, and changes with POST, PUT, and DELETE; host answers with GET.
-           Includes user login, roles, live data streamimg, metering, trends, alarms, load-control commands, configuration, and exports.
+           Includes user login, roles, live data streaming, metering, trends, alarms, load-control commands, configuration, and exports.
 
 Usage:     app = create_app(poller)
 
