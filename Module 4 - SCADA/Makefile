@@ -1,7 +1,7 @@
 # THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 # Engineer:  Thomas Bassett
 # Created:   2026-11-14
-# Modified:  2026-11-24
+# Modified:  2026-11-30
 #
 # Project:   Smart Grid Test Bench
 # Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -11,11 +11,11 @@
 # Purpose:   One place from which register map files are generated, every test is run, simulator
 #            and host service are started, and node firmware is built.
 #
-# Usage:     make test   generator check + seven PC suites + register cross-check
+# Usage:     make test   generator check + nine PC suites + register cross-check
 #            make sim    simulated nodes are started
 #            make host   host service is started
-#            make fw     five node images are built (arm-none-eabi-gcc needed)
-#            make emu    node images are run on Cortex-M4 emulator (arm-none-eabi-gcc; pip install unicorn numpy)
+#            make fw     five node images and stand-in LCU image are built (arm-none-eabi-gcc needed)
+#            make emu    images are run on Cortex-M4 emulator (arm-none-eabi-gcc; pip install unicorn numpy)
 
 CC      ?= gcc
 CFLAGS  ?= -std=c99 -Wall -Wextra -Wpedantic -Wconversion -Werror -O1 -g
@@ -70,14 +70,18 @@ test: build/test_modbus build/test_meter build/test_capture build/test_icd4 buil
 	python3 tests/test_simnode.py
 	python3 tests/test_host.py
 	python3 tests/test_api.py
+	python3 tests/test_tools.py
+	python3 tests/test_events.py
 
-# node firmware, NUCLEO-G474RE: all five images
+# firmware, NUCLEO-G474RE: all five node images and stand-in LCU image
 fw:
 	$(MAKE) -C firmware/board/nucleo_g474re every
+	$(MAKE) -C firmware/board/nucleo_g474re standin
 
-# node images on Cortex-M4 emulator
+# images on Cortex-M4 emulator
 emu:
 	python3 tests/emu_nucleo.py
+	python3 tests/emu_lcu.py
 
 clean:
 	rm -rf build firmware/board/nucleo_g474re/build
