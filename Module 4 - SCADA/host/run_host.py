@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-22
+Modified:  2026-11-27
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -37,7 +37,7 @@ def status_loop(p, stop):
 
         print(f"cycles {s['cycles']:6d}  overruns {s['overruns']}  bus {1e3 * s['bus_s'] / max(1, s['cycles']):4.1f} ms  "
               f"GEN {g('SYS.GEN.P')} W  CONS {g('SYS.CONS.P')} W  SY1 drop {g('SY1.LINE.VDROP')} V  "
-              f"shed {p.commanded():#04x} ({p.demand.state})  alarms {['/'.join(a) for a in alarms]}")
+              f"shed {p.commanded():#04x} ({p.demand.state})  alarms {['/'.join(a) for a in alarms]}", flush=True)
 
 def main():
     """start host service and run it until stopped."""
