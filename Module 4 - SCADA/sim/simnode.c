@@ -2,7 +2,7 @@
  * THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
  * Engineer:  Thomas Bassett
  * Created:   2026-11-14
- * Modified:  2026-11-22
+ * Modified:  2026-11-29
  *
  * Project:   Smart Grid Test Bench
  * Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -32,6 +32,10 @@
  *              volt <V12> <V24>                     source voltages, rms
  *              sync <Vrms> <Hz>                     MP-03 voltage input (0 0 = disconnected)
  *              offline <addr> | online <addr>       slave address stops or resumes answering
+ *              trip <addr>                          TRIP edge @ node w/ that slave address
+ *              icd4 <addr> <type> [sw trip flisr reason donor restore_ms]
+ *                                                   controller frames (ICD-4) to that node @ 10 Hz;
+ *                                                   type 0..4 (0 none, 1 short); "icd4 <addr> off" stops them
  *              status                               present settings are printed
  *              quit
  */
@@ -76,6 +80,8 @@ static int        g_offline[256];       /* true = slave address does not answer 
 static int        g_nodes = 2;          /* number of nodes */
 static lcu_regs_t g_lcu;                /* LCU register bank */
 static mb_slave_t g_lcu_slave;          /* slave description of LCU */
+static icd4_ctrl_t g_ctrl[MAX_NODES];   /* controller frame sent to each node */
+static int        g_ctrl_on[MAX_NODES];  /* true = controller frames are sent to node */
 static bench_t    g_b = {12.0, 24.0, 60.0, 22.0, 49.0, 1.0, 0.0, 60.0, 0};   /* bench settings */
 
 /* return time (s). */
@@ -242,6 +248,23 @@ static int command(char *line)
         g_b.sync_f = atof(c);
     } else if ((!strcmp(a, "offline") || !strcmp(a, "online")) && n >= 2) {
         g_offline[atoi(b) & 0xFF] = !strcmp(a, "offline");
+    } else if (!strcmp(a, "trip") && n >= 2 && atoi(b) >= 1 && atoi(b) <= g_nodes) {
+        node_app_trip(&g_node[atoi(b) - 1]);
+    } else if (!strcmp(a, "icd4") && n >= 3 && atoi(b) >= 1 && atoi(b) <= g_nodes) {
+        int k = atoi(b) - 1;
+        unsigned f[7] = {0, 0, 0, 0, 0, 0, 0};   /* type, sw, trip, flisr, reason, donor, restore_ms */
+        g_ctrl_on[k] = strcmp(c, "off") != 0;
+        if (g_ctrl_on[k]) {
+            (void)sscanf(line, "%*s %*s %u %u %u %u %u %u %u", &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6]);
+            g_ctrl[k].fault_type = (uint8_t)f[0];
+            g_ctrl[k].sw_state = (uint16_t)f[1];
+            g_ctrl[k].trip_evt = (uint8_t)f[2];
+            g_ctrl[k].flisr_state = (uint8_t)f[3];
+            g_ctrl[k].reason_code = (uint8_t)f[4];
+            g_ctrl[k].donor_id = (uint8_t)f[5];
+            g_ctrl[k].restore_ms = f[6];
+            g_ctrl[k].t_ms = g_node[k].time_ms;
+        }
     } else if (strcmp(a, "status")) {
         printf("unknown command: %s\n", a);
         return 0;
@@ -314,6 +337,12 @@ int main(int argc, char **argv)
         for (ms_debt += dt * 1000.0; ms_debt >= 1.0; ms_debt -= 1.0) {
             for (int n = 0; n < g_nodes; n++) {
                 node_app_tick_1ms(&g_node[n]);
+                node_app_service(&g_node[n]);   /* as main loop of board fw */
+                if (g_ctrl_on[n] && g_node[n].time_ms % 100u == 0u) {   /* controller frame @ 10 Hz */
+                    uint8_t frame[ICD4_CTRL_LEN];
+                    g_ctrl[n].seq++;
+                    (void)node_app_icd4_rx(&g_node[n], frame, icd4_encode_ctrl(&g_ctrl[n], frame));
+                }
             }
         }
         pump(&p1, 1, t);
