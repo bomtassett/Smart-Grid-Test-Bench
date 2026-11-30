@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-22
+Modified:  2026-11-30
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -88,11 +88,11 @@ def main():
         check(("voltage out of band", "SRC.SYNC") in alarms, "inverter voltage alert at 0 V")
 
         # node firmware version (IR 80) is compared w/ host's register map version @ each 1 Hz read
-        check(val("SRC.HLTH.FWVER") == p.fw_expect == 0x0002, "node firmware version read and expected")
+        check(val("SRC.HLTH.FWVER") == p.fw_expect == 0x0003, "node firmware version read and expected")
         check(not any(a[0] == "firmware mismatch" for a in alarms), "no firmware mismatch with matching versions")
-        p.fw_expect = 0x0003
+        p.fw_expect = 0x0004
         check(wait_for(lambda: ("firmware mismatch", "NODE-SRC") in p.snapshot()[1], 2.5) is not None, "firmware mismatch reported")
-        p.fw_expect = 0x0002
+        p.fw_expect = 0x0003
         check(wait_for(lambda: not any(a[0] == "firmware mismatch" for a in p.snapshot()[1]), 2.5) is not None, "firmware mismatch cleared")
 
         # Case 4: generator on MP-03 @ 7.07 V; in band @ 60 Hz, out @ 64 Hz
