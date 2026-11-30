@@ -2,7 +2,7 @@
  * THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
  * Engineer:  Thomas Bassett
  * Created:   2026-11-14
- * Modified:  2026-11-22
+ * Modified:  2026-11-29
  *
  * Project:   Smart Grid Test Bench
  * Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -187,10 +187,10 @@ static void test_node(void)
 
     /* FC 16 write past mapped range changes nothing */
     uint16_t before = r.ctrl;
-    q[0] = REG_ADDR_SY1; q[1] = 0x10; q[2] = 0; q[3] = (uint8_t)HR_CTRL; q[4] = 0; q[5] = 2; q[6] = 4;
-    q[7] = 0; q[8] = 1; q[9] = 0; q[10] = 1;
-    n = mb_slave_process(&s, q, frame(q, 11), p, sizeof p, &st);
-    CHECK(n == 5 && p[1] == 0x90 && p[2] == MB_EX_ILLEGAL_ADDRESS && r.ctrl == before);
+    q[0] = REG_ADDR_SY1; q[1] = 0x10; q[2] = 0; q[3] = (uint8_t)HR_CTRL; q[4] = 0; q[5] = 3; q[6] = 6;   /* HR_CTRL, HR_REC_PAGE, and one reg past them */
+    q[7] = 0; q[8] = 1; q[9] = 0; q[10] = 1; q[11] = 0; q[12] = 1;
+    n = mb_slave_process(&s, q, frame(q, 13), p, sizeof p, &st);
+    CHECK(n == 5 && p[1] == 0x90 && p[2] == MB_EX_ILLEGAL_ADDRESS && r.ctrl == before && r.rec_page == 0);
 
     /* FC 06: control word, energy reset, value checks */
     q[0] = REG_ADDR_SY1; q[1] = 0x06; q[2] = 0; q[3] = (uint8_t)HR_CTRL; q[4] = 0; q[5] = CTRL_SAMPLE_EN;
