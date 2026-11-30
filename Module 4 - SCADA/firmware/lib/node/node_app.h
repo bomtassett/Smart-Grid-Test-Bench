@@ -2,7 +2,7 @@
  * THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
  * Engineer:  Thomas Bassett
  * Created:   2026-11-14
- * Modified:  2026-11-22
+ * Modified:  2026-11-28
  *
  * Project:   Smart Grid Test Bench
  * Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -23,10 +23,11 @@
 #include <stdint.h>
 #include "meter.h"
 #include "capture.h"
+#include "icd4.h"
 #include "node_regs.h"
 
 /* firmware version (major, minor); equal to register map version, which is checked by host. */
-#define NODE_FWVER 0x0002u
+#define NODE_FWVER 0x0003u
 
 /* state of node application. */
 typedef struct {
@@ -40,6 +41,8 @@ typedef struct {
     uint32_t    windows;                       /* windows published */
     capture_t   cap;                           /* fault record */
     uint32_t    cycles_seen[REG_MAX_POINTS];   /* cycles already passed to fault record, per point */
+    icd4_link_t link;                          /* controller link (ICD-4) */
+    volatile uint16_t trips;                   /* TRIP edges seen */
 } node_app_t;
 
 /* prepare node application for use. */
@@ -56,5 +59,8 @@ void node_app_service(node_app_t *a);
 
 /* record TRIP edge; may be called from irq. */
 void node_app_trip(node_app_t *a);
+
+/* take in one received controller frame (ICD-4); return true when it is valid. Called from main loop. */
+bool node_app_icd4_rx(node_app_t *a, const uint8_t *buf, size_t len);
 
 #endif   /* NODE_APP_H */
