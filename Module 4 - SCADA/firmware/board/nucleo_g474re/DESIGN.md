@@ -1,5 +1,5 @@
 # SGTB Module 4: NUCLEO-G474RE Node Firmware Design
-T. Bassett | 2026-11-24
+T. Bassett | 2026-11-30
 
 This folder is the board-specific layer of the measurement node: clock, sampling
 engine, RS-485 driver, flash store, console, and main program. The
@@ -52,7 +52,7 @@ the energy counters.
 After the banner, one line per point and one status line are printed each second:
 
     p0 V 12.114 I 1.9990 f 60.000 P 20.970 pf 0.866 mid 8228.9 8235.6
-    t 5001489 samples 15360 overruns 0 mb ok 10 other 1 crc 1 exc 1 line 1 status 0x0003
+    t 5001489 samples 15360 overruns 0 mb ok 10 other 1 crc 1 exc 1 line 1 status 0x0003 trip 0 link 0 lerr 0
 
 `mid` is the tracked mid-rail of the voltage and current channel in 14-bit
 counts (8192 = 1.65 V). `samples` increments 3840 times per second. `overruns` counts
@@ -75,15 +75,45 @@ None are yet bound by design documents and are open to change.
 | The store is disabled when the flash is not in the dual-bank layout. | In dual-bank layout a write in bank 2 does not stall the program in bank 1; in single-bank layout an erase would stop the sampling interrupt for about 22 ms. Dual bank is the factory state. |
 | No correction for the 16-conversion average. | It lowers a 60 Hz reading by 0.04%; the gain calibration at 60 Hz absorbs it. |
 
+## TRIP input and controller link
+
+| Item | Design |
+| --- | --- |
+| TRIP input | PB4, input with pull-down, rising edge on EXTI line 4 (active high, D-53); interrupt priority 1 |
+| Edge handling | The edge is counted and time-stamped by `node_app_trip` in the interrupt; an edge within 100 ms of an accepted edge is ignored |
+| Controller link | USART1 receive on PC5 (AF7), 115 200 bit/s, 8N1; interrupt priority 0 |
+| Framing | A frame ends at a receiver timeout of 35 bit times (0.30 ms); a frame with a line error, a wrong length, or a wrong CRC is dropped and counted |
+| Registers | Event block IR 200 to IR 219; record window IR 256 to IR 375, page in HR 151 (register map 0.3) |
+
+The bit rate and the framing of the link are provisional until the Module 2
+firmware header is shared. Node frames to the controller (PC4) are not sent.
+With no source connected, the pull-down holds TRIP low and the pull-up holds
+the receive line idle, so the event block reports an armed record, no TRIP
+edge, and no controller frame. The record adds about 18.5 KB of RAM.
+
 ## Functions not yet implemented
 
-Trip input (PB4), the ICD-4 link on USART1, the source-position input, the
-boot self-test, and the watchdog. PB4, PC4, and PC5 are left in their reset
-state. The fault record (`firmware/lib/capture`) is built in and armed from
-start-up, and the frames of the link are in `firmware/lib/icd4`; neither is
-connected to a pin yet. The record is triggered by a call of `node_app_trip`
-from the edge interrupt of PB4 once the polarity of TRIP is confirmed with
-Module 2. The record adds about 18.5 KB of RAM.
+Node frames to the controller on PC4, the source-position input, the boot
+self-test, and the watchdog. PC4 is left in its reset state.
+
+## Stand-in load control unit
+
+`lcu_main.c` is a sixth image for the same board (`make standin`, image
+`m4lcu`). It stands in for the Module 3 load controller in the stand-alone
+tests of Module 4 and serves the register bank of ICD-6 (`lcu_regs.h`) through
+the same Modbus slave library, clock, RS-485 driver, and console as a node.
+
+| Item | Implementation |
+| --- | --- |
+| Fieldbus | USART3, PB10 transmit, PB11 receive, PB5 driver enable; 19 200 bit/s, 8N1; slave address 11; frame end at 35 bit times of silence (3.5 characters, 1.82 ms). |
+| Registers | HR 1 shed command; IR 1 contact states; IR 2 fault flags (always 0); IR 3 heartbeat, one count per pass of the main loop. |
+| Contacts | No relay is driven. Contact i is output PCi, i = 0 to 7: high for open, low for closed. A contact output follows the command in the main-loop pass that accepted it. An LED with a series resistor on each output shows the contact states. |
+| Start-up and fault | Every contact closed (all outputs low), as ICD-6 defines an all-zero command. On a hard fault the bus is released and every output is driven low. |
+| Console | LPUART1 on PA2, as on a node. One line per accepted command (`shed command 0x000A`) and one status line each second. |
+| Indicator | LD2 (PA5) heartbeat, 1 Hz with the crystal and 5 Hz on the internal oscillator. |
+
+The power-up state of the Module 3 controller is still open (open point D-03);
+the stand-in follows ICD-6.
 
 Two items of the sensor design (Section 11) are also not implemented: the
 stored phase correction of each voltage-current pair, and the calibration date
@@ -101,6 +131,10 @@ the image on the flash contents it left. In that run the sampling interrupt
 took a median of about 1100 instructions on NODE-SRC and at most about 16 200
 (a window closing on all four points in one interrupt), against a period of
 44 272 processor cycles.
+
+`python3 tests/emu_lcu.py` runs the stand-in image on the same model: the
+serial settings of segment 2, the eight contact outputs, the commands of
+testing plan Cases 2 and 7, and the refusals.
 
 The emulator models register behavior only: no analog behavior, no timing
 inside a peripheral, and no pre-emption of one interrupt by another. A pass is
@@ -187,7 +221,48 @@ To write gain for 5.1:
 | Step | Procedure | Expected | If not |
 | --- | --- | --- | --- |
 | 6.1 | With the front end powered and no signal, read `mid`. | Both values of each pair within 8192 +/- 100 (1.65 V +/- 20 mV). | A value near 0 or 16383: V_MID is missing or a channel is saturated. |
-| 6.2 | Proceed to the calibration and verification steps of the testing plan (Rev. 07, Case 3). | n/a | n/a |
+| 6.2 | Proceed to the calibration and verification steps of the testing plan (Rev. 08, Case 3). | n/a | n/a |
+
+### Stage 7: stand-in load control unit
+
+A third board, programmed with `m4lcu.bin`.
+
+| Step | Procedure | Expected | If not |
+| --- | --- | --- | --- |
+| 7.1 | Connect the board by USB only and read the console. | Banner: `LCU stand-in  address 11  19200 bit/s`, `24 MHz crystal`; LD2 blinks at 1 Hz; one status line each second with `shed 0x0000 contacts 0x0000`. | As steps 1.1 and 1.2. |
+| 7.2 | Connect a 3.3 V USB serial adapter directly (adapter TX to PB11, adapter RX to PB10, and ground) and run `python3 tools/conformance.py --seg1 none --seg2 /dev/ttyUSB0`. | Nine reads passed; `mb ok` on the console rises; `crc 0`, `line 0`. | No reply with `crc` or `line` rising: the adapter is not at 19 200 bit/s, 8N1. |
+| 7.3 | Fit an LED and a series resistor from each of PC0 to PC7 to ground. Write 0x000A to HR 1 (the snippet below). | The LEDs of PC1 and PC3 light; the console prints `shed command 0x000A`. | A different pair lit: the outputs are wired in another order. |
+| 7.4 | Fit the RS-485 transceiver, connect segment 2 through its USB RS-485 adapter, and repeat 7.2. Then run the host with the stand-in on segment 2 and `python3 tools/icd3_client.py case2`. | Eight criteria passed. | As step 4.3. |
+
+One way to make the write of 7.3:
+
+    python3 - <<'PY'
+    import sys
+    sys.path.insert(0, "host")
+    from sgtb_modbus import Master
+    Master("/dev/ttyUSB0", 19200, 0.2).write_single(11, 1, 0x000A)   # contacts 1 and 3 open
+    PY
+
+The positions of PC0 to PC7 on the board connectors are to be taken from
+UM2505 and the board silkscreen before the LEDs are wired.
+
+### Stage 8: TRIP input and controller link
+
+Stage 8 needs a measurement node image and no host. PB4 is D5 (CN10 pin 27)
+and PC5 is CN10 pin 6 in the NUCLEO-64 pinout as recalled from UM2505; both
+are to be confirmed against the manual and the board silkscreen first.
+
+| Step | Procedure | Expected | If not |
+| --- | --- | --- | --- |
+| 8.1 | Read the status line with nothing connected to PB4 and PC5. | `trip 0 link 0 lerr 0`, and the three counts do not rise. | `trip` rising: PB4 is driven or picks up noise; the wiring to PB4 is to be removed. `lerr` rising: PC5 is driven by a source that is not at 115 200 bit/s. |
+| 8.2 | Touch a jumper from 3V3 to PB4 once. | `trip` rises by 1 for each touch held apart by more than 100 ms; contact bounce within 100 ms is not counted. | No count: the jumper is on another pin. Several counts per touch: the touches are longer apart than 100 ms, or the jumper is intermittent. |
+| 8.3 | With the host running and the node on segment 1, repeat 8.2 and read `GET /api/events`. | One event for the node, with the capture state reaching `stored` within about 10 s. | No event: the node is not polled, or the record is not armed (HR 150 bit 1). |
+| 8.4 | Connect the transmit line of the Module 2 controller to PC5 and the grounds together. | `link` rises by about 10 per second (the frame rate of ICD-4); `lerr` does not rise; the event block reports the link valid. | `lerr` rising with `link` at rest: the bit rate, the framing, or the frame length of the controller differs from the provisional values of ICD-4. |
+| 8.5 | Connect the TRIP output of the Module 2 controller to PB4 and apply a fault. | `trip` rises by 1; the event of step 8.3 holds the fault type and the location reported by the controller. | `trip` rising with no fault: the output is active low, and the polarity of D-53 is to be reviewed with the owner of Module 2. |
+
+The TRIP and controller signals are 3.3 V logic. A 5 V output is not to be
+connected to PC5 or PB4 without confirmation that the pin is 5 V tolerant in
+its configured mode.
 
 ### Decision dependencies
 
