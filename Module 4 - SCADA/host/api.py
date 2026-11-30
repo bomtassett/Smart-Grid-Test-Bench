@@ -205,6 +205,8 @@ def create_app(poller, admin_password=None):
             return
         await ws.accept()
         last = {}
+        period = poller.cfg["poll"]["period_s"]  # stream period (s) (CAP-M4-19)
+        due = time.monotonic()                   # time next message is due
         try:
             while True:
                 if session_of(token) is None:  # session is kept alive by stream itself (ICD-3_3.3)
@@ -217,7 +219,10 @@ def create_app(poller, admin_password=None):
                 if len(changed) == len(tags):  # first message is full snapshot
                     msg["auto"] = auto_status()
                 await ws.send_json(msg)
-                await asyncio.sleep(poller.cfg["poll"]["period_s"])
+                due += period                    # fixed rate: send time does not add to period
+                if due < time.monotonic() - period:
+                    due = time.monotonic()       # skip missed slots after stall; no burst
+                await asyncio.sleep(max(0.0, due - time.monotonic()))
         except WebSocketDisconnect:
             pass
 
