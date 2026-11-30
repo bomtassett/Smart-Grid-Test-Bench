@@ -2,7 +2,7 @@
  * THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
  * Engineer:  Thomas Bassett
  * Created:   2026-11-20
- * Modified:  2026-11-22
+ * Modified:  2026-11-28
  *
  * Project:   Smart Grid Test Bench
  * Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -13,7 +13,7 @@
  *            image is built for, clock and sampling settings, and scaling from converter counts
  *            to volts and amperes.
  *
- * Usage:     node is selected @ build: -DNODE_SRC, or -DNODE_SY=1..4.
+ * Usage:     image is selected @ build: -DNODE_SRC, -DNODE_SY=1..4, or -DNODE_LCU (stand-in LCU).
  *
  * Notes:     Pair: voltage input and current input of one MP.
  *            Output sample: one value per channel, after oversampling.
@@ -56,8 +56,14 @@
 #else
 #define NODE_NAME     "NODE-SY4"
 #endif
+#elif defined(NODE_LCU)
+#include "regmap_lcu.h"
+#define NODE_NAME        "LCU stand-in"
+#define NODE_ADDRESS     REG_ADDR_LCU       /* slave address */
+#define RS485_BAUD       REGMAP_SEG2_BAUD   /* bit rate of seg 2 */
+#define RS485_IDLE_BITS  35u                /* receiver timeout: 3.5 chars of 10 bits */
 #else
-#error "Select the node: -DNODE_SRC, or -DNODE_SY=1 to 4"
+#error "Select the image: -DNODE_SRC, -DNODE_SY=1 to 4, or -DNODE_LCU"
 #endif
 
 /* ------------------------------------------------------------------ clocks */
@@ -75,6 +81,11 @@
 #define V_PER_COUNT(k)     (ADC_LSB14 / (k))                  /* line V per count, for divider ratio k */
 #define I_PER_COUNT(rsh)   (ADC_LSB14 / (INA_GAIN * (rsh)))   /* line A per count, for shunt rsh (ohm) */
 
+/* ------------------------------------------------- TRIP input, controller link */
+#define TRIP_HOLDOFF_MS  100u      /* time after accepted TRIP edge during which edges are ignored (ms) */
+#define ICD4_BAUD        115200u   /* bit rate of controller link; PROVISIONAL */
+#define ICD4_IDLE_BITS   35u       /* receiver timeout of controller link: 3.5 chars of 10 bits */
+
 /* -------------------------------------------------------- interrupt priority */
 /* irq priorities; 0 = most urgent. */
 #define PRIO_RS485     0u
@@ -88,6 +99,7 @@ typedef struct {
     uint32_t blocks;      /* output samples processed */
     uint32_t overruns;    /* sample blocks lost */
     uint32_t rx_errors;   /* RS-485 frames dropped */
+    uint32_t link_errors; /* controller frames dropped (line error or length) */
     bool     hse;         /* true = crystal is clock source */
 } board_diag_t;
 
@@ -100,6 +112,10 @@ void sampling_kinds(meter_kind_t kinds[REG_MAX_POINTS]);   /* fill in kind (AC o
 void sampling_init(void);                                  /* prepare sampling engine */
 void sampling_start(void);                                 /* start sampling */
 float sampling_mid(unsigned pair, bool current);           /* return tracked mid-rail level of channel (counts) */
+
+void link_init(void);                                    /* prepare TRIP input and controller link receiver */
+bool link_frame(const uint8_t **frame, size_t *len);     /* return true, and frame, when complete controller frame is waiting */
+void link_release(void);                                 /* drop frame and resume receiving */
 
 void rs485_init(void);                                  /* prepare RS-485 driver */
 bool rs485_frame(const uint8_t **frame, size_t *len);   /* return true, and frame, when complete frame is waiting */
