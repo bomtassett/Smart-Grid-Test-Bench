@@ -120,7 +120,7 @@ def main():
     r = n.request(struct.pack(">BBHH", LCU_ADDR, 4, IR_CONTACTS, 4))
     c.ok(r[1] == 0x84 and r[2] == 2, "read past the last input register: exception 2")
 
-    print("bus behaviour")
+    print("bus behavior")
     n.request(struct.pack(">BBHH", 2, 4, 0, 4), expect_reply=False)
     c.ok(True, "frame for another address: no reply")
     n.request(struct.pack(">BBHH", LCU_ADDR, 6, HR_SHED, 0), expect_reply=False, garble=True)
