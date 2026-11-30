@@ -1,18 +1,19 @@
 # THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 # Engineer:  Thomas Bassett
 # Created:   2026-11-20
-# Modified:  2026-11-24
+# Modified:  2026-11-30
 #
 # Project:   Smart Grid Test Bench
 # Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
 # Level:     1C - Local Controllers
 # File:      Measurement Node Firmware Build, NUCLEO-G474RE.
 #
-# Purpose:   Builds firmware image of one measurement node, or of all five, and programs it into board.
+# Purpose:   Builds firmware image of one measurement node, of all five, or of stand-in LCU, and programs it into board.
 #
 # Usage:     make NODE=SRC        source node (slave address 1, four points)
 #            make NODE=SY1        switchyard node 1 (slave address 2, two points); SY2, SY3, SY4 likewise
 #            make every           all five images
+#            make standin         stand-in LCU image (m4lcu; slave address 11, seg 2)
 #            make flash NODE=SY1  board on ST-LINK is programmed (see FLASH_TOOL)
 #
 # Notes:     Arm-none-eabi-gcc w/ newlib is needed (Debian, Ubuntu: gcc-arm-none-eabi, libnewlib-arm-none-eabi).
@@ -28,8 +29,11 @@ ifeq ($(NODE),SRC)
 NODEDEF = -DNODE_SRC
 else ifneq ($(filter $(NODE),SY1 SY2 SY3 SY4),)
 NODEDEF = -DNODE_SY=$(subst SY,,$(NODE))
+else ifeq ($(NODE),LCU)
+NODEDEF = -DNODE_LCU
+NAME    = m4lcu
 else
-$(error NODE must be SRC, SY1, SY2, SY3, or SY4)
+$(error NODE must be SRC, SY1, SY2, SY3, SY4, or LCU)
 endif
 
 CC      = arm-none-eabi-gcc
@@ -45,14 +49,20 @@ DEFS    = -DSTM32G474xx -DHSE_VALUE=24000000U $(NODEDEF) $(EXTRA)
 CFLAGS  = $(CPU) -std=gnu11 -O2 -g3 -ffunction-sections -fdata-sections -fno-common -fno-math-errno \
           -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -include board_lock.h $(DEFS) $(INC) -MMD -MP
 # --no-warn-rwx-segments is known to GNU ld 2.39 and later only; pass it when linker accepts it
-NOWARN  = $(shell $$($(CC) -print-prog-name=ld) --no-warn-rwx-segments --version >/dev/null 2>&1 && echo -Wl,--no-warn-rwx-segments)																							   
+NOWARN  = $(shell $$($(CC) -print-prog-name=ld) --no-warn-rwx-segments --version >/dev/null 2>&1 && echo -Wl,--no-warn-rwx-segments)
 LDFLAGS = $(CPU) -Tstm32g474re.ld --specs=nano.specs --specs=nosys.specs \
           -Wl,--gc-sections -Wl,-Map=$(OUT)/$(NAME).map $(NOWARN)
 
+ifeq ($(NODE),LCU)
+# stand-in LCU: Modbus slave and RS-485 driver only
+BOARD   = lcu_main.c clock.c rs485.c dbg.c stubs.c
+LIB     = $(ROOT)/firmware/lib/modbus_rtu/modbus_slave.c
+else
 BOARD   = main.c clock.c sampling.c rs485.c dbg.c nv.c stubs.c
 LIB     = $(ROOT)/firmware/lib/modbus_rtu/modbus_slave.c $(ROOT)/firmware/lib/regs/node_regs.c \
           $(ROOT)/firmware/lib/meter/meter.c $(ROOT)/firmware/lib/node/node_app.c \
           $(ROOT)/firmware/lib/capture/capture.c $(ROOT)/firmware/lib/icd4/icd4.c
+endif
 VENDOR  = vendor/cmsis_device/system_stm32g4xx.c
 STARTUP = vendor/cmsis_device/startup_stm32g474xx.s
 
@@ -65,6 +75,9 @@ all: $(OUT)/$(NAME).bin $(OUT)/$(NAME).hex
 
 every:
 	@for n in SRC SY1 SY2 SY3 SY4; do $(MAKE) --no-print-directory NODE=$$n all || exit 1; done
+
+standin:
+	@$(MAKE) --no-print-directory NODE=LCU all
 
 $(OUT)/%.o: %.c | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -107,4 +120,4 @@ clean:
 	rm -rf build
 
 -include $(wildcard build/*/*.d)
-.PHONY: all every flash clean
+.PHONY: all every standin flash clean
