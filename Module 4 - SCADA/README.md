@@ -1,5 +1,5 @@
 # SGTB Module 4: Firmware and Host Software
-T. Bassett | 2026-11-24
+T. Bassett | 2026-11-30
 
 The following Module 4 components are ready for proof-of-concept testing:
 
@@ -12,9 +12,12 @@ The following Module 4 components are ready for proof-of-concept testing:
 * node application layer
 * simulated node on virtual serial ports
 * host service
+* trip events and fault records: node event block and record window, host event reader, and event API
 * NUCLEO-G474RE-specific firmware for the measurement node
+* stand-in load control unit image for the NUCLEO-G474RE
+* bench tools: scripted ICD-3 client, conformance harness, calibration script, and store export
 
-As of 2026-11-22, the software layer has been built and tested successfully on a PC. The board firmware compiles and has passed an emulated run -- however, it has not yet been implemented in hardware (see `firmware/board/nucleo_g474re/README.md`). The component delivery schedule remains the project's largest risk factor in advance of the proof-of-concept testing demonstration on 2026-12-03.
+As of 2026-11-22, the software layer has been built and tested successfully on a PC. The board firmware compiles and has passed an emulated run -- however, it has not yet been implemented in hardware (see `firmware/board/nucleo_g474re/README.md` and `/DESIGN.md`). The component delivery schedule remains the project's largest risk factor in advance of the proof-of-concept testing demonstration on 2026-12-03.
 
 ## Layout
 
@@ -22,6 +25,10 @@ As of 2026-11-22, the software layer has been built and tested successfully on a
 | --- | --- |
 | `regmap/regmap.yaml` | Master register map source (CST-M4-14) |
 | `tools/gen_regmap.py` | Register generator and validator |
+| `tools/icd3_client.py` | Scripted ICD-3 client |
+| `tools/conformance.py` | Conformance harness of the register maps |
+| `tools/calibrate.py` | Two-point channel calibration |
+| `tools/store_export.py` | Export of the historian store |
 | `generated/regmap_node.h`, `regmap_lcu.h` | C headers for the node and load control unit |
 | `generated/tags.json` | Tag table and polling plan |
 | `generated/register_map.md` | Register tables, tag list, and bus budget for ICD-2 and ICD-6 |
@@ -37,8 +44,10 @@ As of 2026-11-22, the software layer has been built and tested successfully on a
 | `host/sgtb_modbus.py` | Modbus RTU master and tag decoder |
 | `host/poll_demo.py` | Live 10 Hz node tag table |
 | `host/config.yaml` | Host configuration |
+| `host/config_demo2.yaml` | Host configuration of the Demo 2 bench |
 | `host/poller.py` | Host poller: node, timestamps, live tier, alarms, load commands |
 | `host/demand.py` | Demand and shedding controller |
+| `host/events.py` | Event reader: trip events and fault records of nodes |
 | `host/api.py` | Supervisory API (ICD-3) |
 | `host/historian.py` | SQLite historian |
 | `host/run_host.py` | Runs the poller, historian, and API server |
@@ -49,7 +58,10 @@ As of 2026-11-22, the software layer has been built and tested successfully on a
 | `tests/test_simnode.py` | End-to-end test through the virtual ports |
 | `tests/test_host.py` | Host poller and historian against the simulator |
 | `tests/test_api.py` | API and demand controller against the simulator |
+| `tests/test_tools.py` | Bench tools against the simulator |
+| `tests/test_events.py` | Trip event and fault record, from node to event API |
 | `tests/emu_nucleo.py` | Node images on a Cortex-M4 emulator (`make emu`) |
+| `tests/emu_lcu.py` | Stand-in image on the emulator (`make emu`) |
 | `tests/mbsim.c` | Frame-level simulated node and LCU |
 | `tests/crosscheck.py` | Validates generated tags |
 
@@ -59,11 +71,15 @@ As of 2026-11-22, the software layer has been built and tested successfully on a
     make sim                       # run the simulator; commands on stdin (see sim/simnode.c)
     python3 host/poll_demo.py      # in a second terminal: live values from /tmp/sgtb-seg1
     make host                      # or: the poller, historian, and API (http://127.0.0.1:8000/docs)
-    make fw                        # the five node images for the NUCLEO-G474RE (arm-none-eabi-gcc)
-    make emu                       # the node images on the emulator (unicorn, numpy)
+    make fw                        # the five node images and the stand-in image for the NUCLEO-G474RE (arm-none-eabi-gcc)
+    make emu                       # the images on the emulator (unicorn, numpy)
     python3 tools/gen_regmap.py    # after any edit to regmap/regmap.yaml
+    python3 tools/icd3_client.py case2            # scripted client; one command per test case
+    python3 tools/conformance.py                  # every register of both maps, read and checked (host stopped)
+    python3 tools/calibrate.py PORT NODE-SY1 MP-29 V   # two-point calibration of one channel (host stopped)
+    python3 tools/store_export.py snapshot        # whole historian store into one file
 
-See `DIRECTORY.md` for all files and the map from test cases to code.
+See `DIRECTORY.md` for all files, package history, and the map from test cases to code.
 
 Requires gcc and Python 3 with the packages in `requirements.txt` (`pip install -r requirements.txt`). `generated/` is committed; `make test`
 fails if it is out of date with the YAML source.
