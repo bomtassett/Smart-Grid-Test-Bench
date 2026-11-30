@@ -2,7 +2,7 @@
  * THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
  * Engineer:  Thomas Bassett
  * Created:   2026-11-14
- * Modified:  2026-11-22
+ * Modified:  2026-11-28
  *
  * Project:   Smart Grid Test Bench
  * Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -121,6 +121,21 @@ void node_regs_set_cal(node_regs_t *r, uint8_t ch, float gain, float offset)
     r->cal_w[ch][3] = mb_u32_word(o, 1);
 }
 
+/* store 16-bit value of event block @ input reg addr. */
+void node_regs_set_evt16(node_regs_t *r, uint16_t addr, uint16_t v)
+{
+    if (addr >= IR_EVT_BASE && addr < IR_EVT_BASE + IR_EVT_WORDS) {
+        r->evt[addr - IR_EVT_BASE] = v;
+    }
+}
+
+/* store 32-bit value of event block @ input reg addr, high word first. */
+void node_regs_set_evt32(node_regs_t *r, uint16_t addr, uint32_t v)
+{
+    node_regs_set_evt16(r, addr, mb_u32_word(v, 0));
+    node_regs_set_evt16(r, (uint16_t)(addr + 1u), mb_u32_word(v, 1));
+}
+
 /* return node time last set by host (ms). */
 uint32_t node_regs_time_set(const node_regs_t *r)
 {
@@ -169,6 +184,18 @@ static mb_ex_t read_input(void *ctx, uint16_t a, uint16_t *v)
         *v = mb_u32_word(s->pt[(a - IR_ENERGY_BASE) / 2u].e, (a - IR_ENERGY_BASE) % 2u);
         return MB_EX_NONE;
     }
+    if (a >= IR_EVT_BASE && a < IR_EVT_BASE + IR_EVT_WORDS) {   /* event block */
+        *v = r->evt[a - IR_EVT_BASE];
+        return MB_EX_NONE;
+    }
+    if (a >= IR_REC_WINDOW && a < IR_REC_WINDOW + REC_WINDOW_WORDS) {   /* record window; word past end reads 0 */
+        uint32_t first = (uint32_t)r->rec_page * REC_WINDOW_WORDS + (a - IR_REC_WINDOW);
+        *v = 0;
+        if (r->rec_read) {
+            (void)r->rec_read(r->rec_ctx, first, 1u, v);
+        }
+        return MB_EX_NONE;
+    }
     return MB_EX_ILLEGAL_ADDRESS;
 }
 
@@ -182,6 +209,8 @@ static mb_ex_t read_holding(void *ctx, uint16_t a, uint16_t *v)
         *v = r->energy_reset_pending;   /* pending reset bits */
     } else if (a == HR_CTRL) {
         *v = r->ctrl;
+    } else if (a == HR_REC_PAGE) {
+        *v = r->rec_page;
     } else if (a >= HR_CAL_BASE && a < HR_CAL_BASE + 4u * REG_CAL_CHANNELS) {
         *v = r->cal_w[(a - HR_CAL_BASE) / 4u][(a - HR_CAL_BASE) % 4u];
     } else {
@@ -208,6 +237,8 @@ static mb_ex_t write_holding(void *ctx, uint16_t a, uint16_t v)
         }
         r->ctrl = v;
         r->ctrl_dirty = true;
+    } else if (a == HR_REC_PAGE) {
+        r->rec_page = v;
     } else if (a >= HR_CAL_BASE && a < HR_CAL_BASE + 4u * REG_CAL_CHANNELS) {
         r->cal_w[(a - HR_CAL_BASE) / 4u][(a - HR_CAL_BASE) % 4u] = v;
         r->cal_dirty = true;
