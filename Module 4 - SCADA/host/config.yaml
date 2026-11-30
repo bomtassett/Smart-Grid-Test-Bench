@@ -1,7 +1,7 @@
 # THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 # Engineer:  Thomas Bassett
 # Created:   2026-11-14
-# Modified:  2026-11-22
+# Modified:  2026-11-30
 #
 # Project:   Smart Grid Test Bench
 # Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -46,6 +46,11 @@ derived:
   # tags and constants of derived quantities (ICD-2_2.4.1)
   gen_tag: SRC.MAINS.P
   feeder_z_ohm: {SY1: 1.0, SY2: 1.0, SY3: 1.0, SY4: 1.0}  # feeder impedance per switchyard (ohm)
+
+events:
+  # trip events and fault records of nodes; PROVISIONAL (D-28, D-58)
+  pages_per_cycle: 1  # pages of fault record read per poll cycle (1 page = 120 words, about 30 ms of bus time)
+  branch: {NODE-SRC: source, NODE-SY1: A, NODE-SY2: B, NODE-SY3: C, NODE-SY4: D}  # branch shown w/ event, by node
 
 lcu:
   ack_retry_s: 0.250  # time to retry of command (s) (ICD-6)
