@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-18
-Modified:  2026-11-22 (v0.3)
+Modified:  2026-11-28 (v0.3)
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -78,6 +78,14 @@ def node_layout(m):
         claim("IR", n["energy_base"] + 2 * p, 2, f"point {p} E")
         if base + block > n["slow_base"]:
             raise MapError(f"point {p} runs into the slow block")
+    for h in n["event"]:
+        claim("IR", h["addr"], WORDS[h["type"]], f"EVT.{h['name']}")
+    ev_lo, ev_hi = event_span(m)
+    if ev_lo < n["energy_base"] + 2 * max_points or [a for a in range(ev_lo, ev_hi) if ("IR", a) not in used]:
+        raise MapError("the event block overlaps the slow block or has an unused register")
+    w = n["rec_window"]
+    if w["base"] < ev_hi or w["words"] > 125:
+        raise MapError("the record window overlaps the event block or exceeds one FC 04 read")
     for h in n["holding"]:
         claim("HR", h["addr"], WORDS[h["type"]], h["name"])
     for ch in range(n["cal_channels"]):
@@ -89,6 +97,11 @@ def node_layout(m):
     if len(set(addrs)) != len(addrs) or not all(1 <= a <= 247 for a in addrs):
         raise MapError("slave addresses must be unique and within 1 to 247")
     return max_points
+
+def event_span(m):
+    """return first address of event block and address after its last reg."""
+    ev = m["node"]["event"]
+    return min(h["addr"] for h in ev), max(h["addr"] + WORDS[h["type"]] for h in ev)
 
 def fast_read_count(m, node):
     """return number of input regs requested from one node during 10 Hz read (FC 04)."""
@@ -156,7 +169,7 @@ def bus_budget(m, branches=None):
         t_fast, t_slow = txn_seconds(nfast, seg), txn_seconds(nslow, seg)
         rows.append((node["id"], nfast, t_fast, nslow, t_slow))
         fast += t_fast
-        slow += t_slow
+        slow += t_slow + txn_seconds(event_span(m)[1] - event_span(m)[0], seg)   # event block is read @ 1 Hz also
     # cycle time: every fast read + share of slow reads
     cycle = fast + slow / 10.0
     return rows, cycle, cycle / 0.100
@@ -196,6 +209,15 @@ def c_header_node(m, max_points):
           f"#define IR_ENERGY_BASE {n['energy_base']}u",
           "#define IR_ENERGY(p) (IR_ENERGY_BASE + 2u * (p))",
           f"#define PT_COUNTS_PER_E {round(1 / e['scale'])}",
+          "", "/* Input registers: fault record and controller link, read on event. PROVISIONAL (D-28) */",
+          f"#define IR_EVT_BASE {event_span(m)[0]}u",
+          f"#define IR_EVT_WORDS {event_span(m)[1] - event_span(m)[0]}u"]
+    for h in n["event"]:
+        L.append(f"#define IR_EVT_{h['name']} {h['addr']}u /* {h['type']}: {h['desc']} */")
+    L += [f"#define IR_REC_WINDOW {n['rec_window']['base']}u /* first reg of record window */",
+          f"#define REC_WINDOW_WORDS {n['rec_window']['words']}u /* words of fault record per page */",
+          "#define EVT_LINK_VALID (1u << 0) /* controller frame received */",
+          "#define EVT_LINK_STALE (1u << 1) /* controller link stale */",
           "", "/* Holding registers */"]
     for h in n["holding"]:
         L.append(f"#define HR_{h['name']} {h['addr']}u /* {h['type']}: {h['desc']} */")
@@ -266,6 +288,10 @@ def markdown(m, taglist):
     L.append(f"| IR | {n['slow_base'] + 1} | reserved | u16 | | 1 Hz read | Reads 0 |")
     e = n["energy_field"]
     L.append(f"| IR | {n['energy_base']} + 2p, two registers | point p E | {e['type']} | {e['scale']} {e['unit']} | 1 Hz | {e['desc']} |")
+    for h in n["event"]:
+        L.append(f"| IR | {span(h['addr'], h['type'])} | EVT.{h['name']} | {h['type']} | {h.get('unit', '')} | 1 Hz read | {h['desc']} (provisional) |")
+    w = n["rec_window"]
+    L.append(f"| IR | {w['base']} to {w['base'] + w['words'] - 1} | record window | u16 | | on event | Words REC_PAGE x {w['words']} onward of the fault record; a word past the end reads 0 (provisional) |")
     for h in n["holding"]:
         L.append(f"| HR | {span(h['addr'], h['type'])} | {h['name']} | {h['type']} | {h.get('unit', '')} | on command | {h['desc']} |")
     last = n["cal_base"] + 4 * n["cal_channels"] - 1
@@ -311,6 +337,10 @@ def build():
         "regmap_lcu.h": c_header_lcu(m),
         "tags.json": json.dumps(dict(banner=BANNER, version=m["meta"]["version"], date=m["meta"]["date"],
                                      word_order="big", segments=m["segments"], poll=poll,
+                                     event=dict(base=event_span(m)[0], count=event_span(m)[1] - event_span(m)[0],
+                                                fields=[dict(name=h["name"], addr=h["addr"], type=h["type"]) for h in m["node"]["event"]],
+                                                window=m["node"]["rec_window"],
+                                                page_hr=[h["addr"] for h in m["node"]["holding"] if h["name"] == "REC_PAGE"][0]),
                                      tags=taglist), indent=1) + "\n",
         "register_map.md": markdown(m, taglist),
     }
