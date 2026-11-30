@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-27
-Modified:  2026-11-29
+Modified:  2026-11-30
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -53,6 +53,22 @@ def tool(name, *args, cwd, env=None, stdin=None, timeout=120):
                        capture_output=True, text=True, timeout=timeout)
     return r.returncode, r.stdout + r.stderr
 
+def read_until(proc, text):
+    """return output of running program up to and including first line holding text."""
+    out = ""
+    while text not in out:
+        line = proc.stdout.readline()
+        if not line:  # program ended
+            break
+        out += line
+    return out
+
+def read_rest(proc, timeout=120):
+    """return remaining output of program; wait until it ends."""
+    out = proc.stdout.read()
+    proc.wait(timeout=timeout)
+    return out
+
 def http(method, path, body=None, token=None):
     """send one request to API; return status code and reply."""
     req = urllib.request.Request(URL + path, method=method, data=None if body is None else json.dumps(body).encode(),
@@ -65,6 +81,7 @@ def http(method, path, body=None, token=None):
 
 def main():
     """run test."""
+    os.environ.pop("PYTHONUNBUFFERED", None)  # tools run w/ default output buffering, as at bench
     tmp = Path(tempfile.mkdtemp(prefix="sgtb-tools-"))
     sim = subprocess.Popen([str(ROOT / "build" / "simnode"), "--seg1", S1, "--seg2", S2],
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -82,7 +99,7 @@ def main():
 
         # ---- conformance harness (host stopped)
         code, out = tool("conformance.py", "--seg1", S1, "--seg2", S2, cwd=tmp)
-        check(code == 0 and "122 of 122 reads passed" in out and "NO PASS" not in out, "conformance harness: every read of both nodes and the LCU passes\n" + out[-300:])
+        check(code == 0 and "138 of 138 reads passed" in out and "NO PASS" not in out, "conformance harness: every read of both nodes and the LCU passes\n" + out[-300:])
         cmd("offline 2")
         time.sleep(0.2)
         code, out = tool("conformance.py", "--seg1", S1, "--seg2", "none", "--nodes", "NODE-SY1", cwd=tmp)
@@ -99,14 +116,12 @@ def main():
                                cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         cal.stdin.write(f"{1.03 * i_low}\n")
         cal.stdin.flush()
-        out = ""
-        while "point 1:" not in out:
-            out += cal.stdout.readline()
+        out = read_until(cal, "point 1:")
         cmd("load high")
         time.sleep(0.6)
         cal.stdin.write(f"{1.03 * 144 / 22 / 12}\n")
-        cal.stdin.flush()
-        out += cal.communicate(timeout=30)[0]
+        cal.stdin.close()
+        out += read_rest(cal, 30)
         gain = struct.unpack(">ff", m.read(2, "HR", 110 + 4 * 3, 4))
         check(cal.returncode == 0 and abs(gain[0] - 1.03) < 0.002 and gain[1] == 0.0, f"calibration: gain 1.03 solved and stored, offset 0 on an AC channel ({gain})\n" + out[-400:])
         check(abs(amps() - 1.03 * 144 / 22 / 12) < 0.002, "calibration: corrected reading equals the reference")
@@ -149,7 +164,8 @@ def main():
         client = lambda *a, **kw: tool("icd3_client.py", "--url", URL, *a, cwd=tmp, env=env, **kw)
 
         code, out = client("snapshot")
-        check(code == 0 and "SY1.LOAD.VRMS = 12.0" in out and "67 tags" in out, "client: snapshot lists every tag")
+        vrms = [float(l.split("=")[1].split()[0]) for l in out.splitlines() if "SY1.LOAD.VRMS =" in l]  # V
+        check(code == 0 and len(vrms) == 1 and abs(vrms[0] - 12.0) < 0.02 and "67 tags" in out, "client: snapshot lists every tag\n" + out[-300:])
         code, out = client("case2")
         check(code == 0 and "8 criteria passed, 0 not passed" in out, "client Case 2: four commands acknowledged and reported\n" + out[-500:])
         code, out = client("case6", "--seconds", "5")
@@ -165,11 +181,9 @@ def main():
         i_high = cur()
         c7 = subprocess.Popen([sys.executable, str(ROOT / "tools" / "icd3_client.py"), "--url", URL, "case7", "--i-medium", f"{i_med:.4f}",
                                "--i-high", f"{i_high:.4f}", "--no-prompt"], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        out = ""
-        while "waiting for restoration" not in out and c7.poll() is None:
-            out += c7.stdout.readline()
+        out = read_until(c7, "waiting for restoration")
         cmd("load medium")
-        out += c7.communicate(timeout=120)[0]
+        out += read_rest(c7)
         check(c7.returncode == 0 and "6 criteria passed, 0 not passed" in out, "client Case 7: seven steps in order, paced, then restored in reverse\n" + out[-900:])
         check(http("GET", "/api/config", token=admin)[1] is not None and cur() > 0 and
               [c for c in http("GET", "/api/config", token=admin)[1] if c["key"] == "i_s_max"][0]["value"] == 2.9, "client Case 7: I_S_MAX left at 2.9 A")
