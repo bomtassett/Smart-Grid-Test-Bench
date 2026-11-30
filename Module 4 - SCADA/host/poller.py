@@ -2,7 +2,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-22
+Modified:  2026-11-30
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -29,6 +29,7 @@ from pathlib import Path
 import yaml
 
 from demand import DemandController
+from events import EventReader
 from historian import GOOD, INVALID, STALE, Historian
 from sgtb_modbus import Master, ModbusError, NoReply, decode, load_tags
 
@@ -85,6 +86,7 @@ class Poller:
 
         self._register()
         self.rt = self.hist.seed_config({k: tuple(v) for k, v in self.cfg["shed"]["settings"].items()})  # runtime settings
+        self.events = EventReader(self)                                                                  # event reader
         self.demand = DemandController(self)                                                             # demand controller
         self.m1 = Master(self.cfg["ports"]["seg1"], self.T["segments"]["seg1"]["baud"], self.cfg["poll"]["reply_timeout_s"])
         self.m2 = None
@@ -173,7 +175,10 @@ class Poller:
             if cycle % 10 == 0:
                 self._time_set()
             for n in self.nodes:
-                bus += self._poll_node(n, energy=(cycle % 10 == 5) or self._read_energy_now)
+                slow = (cycle % 10 == 5) or self._read_energy_now
+                bus += self._poll_node(n, energy=slow)
+                if self._node_last_reply[n] is not None and time.monotonic() - self._node_last_reply[n] < self.cfg["poll"]["period_s"]:
+                    bus += self.events.step(n, slow, self.hist.now_ms())   # node answered in this cycle
             self._read_energy_now = False
             self._jobs()
             if self.m2:
