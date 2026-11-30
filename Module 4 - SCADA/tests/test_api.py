@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-29
+Modified:  2026-11-30
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -141,14 +141,17 @@ def main():
         with c.websocket_connect("/api/live?session=" + viewer["Authorization"][7:]) as ws:
             first = ws.receive_json()
             t0 = time.monotonic()
-            n, sizes = 0, []
+            n, sizes, times = 0, [], []
             while time.monotonic() - t0 < 3.0:
                 msg = ws.receive_json()
+                times.append(time.monotonic())
                 n += 1
                 sizes.append(len(msg["tags"]))
-        print(f"live stream: {n} messages in 3 s; first message {len(first['tags'])} tags, later {min(sizes)} to {max(sizes)}")
+        gap = 1000 * (times[-1] - times[0]) / (len(times) - 1)  # mean message spacing (ms)
+        print(f"live stream: {n} messages in 3 s, mean spacing {gap:.2f} ms; first message {len(first['tags'])} tags, later {min(sizes)} to {max(sizes)}")
         check(len(first["tags"]) == len(snap["tags"]) and "auto" in first, "first stream message is the full snapshot")
         check(27 <= n <= 33, "stream at 10 Hz (CAP-M4-19)")
+        check(abs(gap - 100.0) <= 0.5, "stream holds 10 Hz w/o drift: mean spacing 100 +/- 0.5 ms (Case 6: 600 +/- 6 in 60 s)")
         check(max(sizes) < len(first["tags"]), "later messages hold changed values only")
 
         # ---- Operator: confirmation, command, acknowledgment, readback (Case 2)
