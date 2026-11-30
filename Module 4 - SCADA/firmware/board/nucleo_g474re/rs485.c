@@ -2,7 +2,7 @@
  * THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
  * Engineer:  Thomas Bassett
  * Created:   2026-11-20
- * Modified:  2026-11-22
+ * Modified:  2026-11-27
  *
  * Project:   Smart Grid Test Bench
  * Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -13,6 +13,7 @@
  *            Bus is half duplex: node listens, and drives line only while reply is sent.
  *
  * Notes:     USART3: PB10 TX, PB11 RX, PB5 driver enable.
+ *            Bit rate and timeout of stand-in LCU image (seg 2) are set in board.h.
  *            Driver: transmit enable of transceiver.
  *            End of frame: found by receiver timeout of USART.
  */
@@ -22,8 +23,10 @@
 #include "stm32g4xx_ll_gpio.h"
 #include "stm32g4xx_ll_usart.h"
 
+#ifndef RS485_BAUD
 #define RS485_BAUD        115200u   /* bit rate */
 #define RS485_IDLE_BITS   202u      /* receiver timeout (bit times) */
+#endif
 
 /* driver state. */
 typedef enum { LISTEN, READY, SENDING } state_t;
