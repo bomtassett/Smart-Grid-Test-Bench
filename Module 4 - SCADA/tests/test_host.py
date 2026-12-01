@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-30
+Modified:  2026-12-01
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -115,7 +115,7 @@ def main():
         dt = wait_for(lambda: ("node offline", "NODE-SY1") in p.snapshot()[1], 5)
         lost_after = time.monotonic() - t_off
         print(f"stale after {dt_stale:.2f} s, node-offline alarm after {lost_after:.2f} s")
-        check(dt is not None and lost_after < 3.5, "node lost detected within 3 s plus one cycle")
+        check(dt is not None and lost_after < 3.0, "node lost detected within 3 s (CAP-M4-32)")
         tags, _ = p.snapshot()
         check(tags["SY1.LOAD.VRMS"][3] is not None and tags["SYS.CONS.P"][2] == STALE, "last-good time kept; derived tag stale")
         check(tags["SRC.MAINS.VRMS"][2] == GOOD, "other node unaffected")
