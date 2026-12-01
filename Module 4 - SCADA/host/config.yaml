@@ -1,7 +1,7 @@
 # THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 # Engineer:  Thomas Bassett
 # Created:   2026-11-14
-# Modified:  2026-11-30
+# Modified:  2026-12-01
 #
 # Project:   Smart Grid Test Bench
 # Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -24,7 +24,7 @@ database: sgtb_historian.db
 poll:
   period_s: 0.100  # poll period (s) (CAP-M4-19)
   reply_timeout_s: 0.050
-  node_lost_s: 3.0     # time w/o reply after which node is lost (s) (CAP-M4-32)
+  node_lost_s: 2.0     # time w/o reply after which node is lost (s); alarm within 3 s (CAP-M4-32)
   lcu_missed_polls: 3  # missed polls after which LCU is lost (ICD-6)
 
 historian:
