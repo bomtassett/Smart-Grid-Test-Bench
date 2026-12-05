@@ -1,0 +1,429 @@
+<!doctype html>
+<!--
+THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
+Engineer:  Thomas Bassett
+Created:   2026-12-03
+Modified:  2026-12-04
+
+Project:   Smart Grid Test Bench
+Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
+Level:     2G - Applications (client of ICD-3)
+File:      Supervisory Dashboard.
+
+Purpose:   Shows live bench state in browser: power balance, measurement points of both test circuits,
+           trends, alarms, load control, and trip events w/ captured waveform.
+
+Usage:     http://<host>:8000/dash  (served by host/api.py)
+
+Notes:     Uses ICD-3 only: /api/login, /api/live (WebSocket), /api/snapshot, /api/loads, /api/events, commands.
+           Self-contained: no external scripts or fonts, so it runs on bench network w/o internet.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SGTB Module 4 Dashboard</title>
+<style>
+:root{
+  --bg:#f4f6f8; --panel:#ffffff; --ink:#17202a; --muted:#5d6d7e; --line:#d5dbe1;
+  --good:#1e8449; --warn:#b9770e; --bad:#c0392b; --accent:#1f5f99;
+  --s1:#1f5f99; --s2:#d35400; --s3:#7d3c98; --s4:#148f77; --grid:#e5e8eb;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#0f141a; --panel:#18202a; --ink:#e8edf2; --muted:#9aa8b6; --line:#2c3846;
+    --good:#52be80; --warn:#f0b041; --bad:#ec7063; --accent:#5dade2;
+    --s1:#5dade2; --s2:#f0a35e; --s3:#bb8fce; --s4:#48c9b0; --grid:#24303c; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI",system-ui,-apple-system,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:18px;margin:0;font-weight:600}
+header .sub{color:var(--muted);font-size:13px}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);font-size:13px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--muted);display:inline-block}
+.dot.good{background:var(--good)} .dot.stale{background:var(--warn)} .dot.invalid,.dot.bad{background:var(--bad)}
+main{padding:16px 20px;display:grid;gap:16px;grid-template-columns:repeat(12,1fr)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;min-width:0}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 10px;font-weight:600}
+.span12{grid-column:span 12}.span8{grid-column:span 8}.span6{grid-column:span 6}.span4{grid-column:span 4}
+@media (max-width:1100px){.span8,.span6,.span4{grid-column:span 12}}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:600px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpi{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.kpi .lbl{color:var(--muted);font-size:12px}
+.kpi .val{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.kpi .unit{font-size:14px;color:var(--muted);margin-left:3px;font-weight:400}
+.kpi .note{font-size:12px;color:var(--muted)}
+svg text{fill:var(--ink);font-family:inherit}
+svg .muted{fill:var(--muted)}
+svg .wire{stroke:var(--ink);stroke-width:2;fill:none}
+svg .box{fill:var(--panel);stroke:var(--ink);stroke-width:1.5}
+svg .mp{fill:var(--panel);stroke:var(--accent);stroke-width:1.5}
+canvas{width:100%;display:block}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.empty{color:var(--muted);font-style:italic}
+.alarm-new td{font-weight:600}
+.msg{font-size:13px;color:var(--muted);min-height:18px;margin-top:8px}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--muted);flex-wrap:wrap;margin-bottom:4px}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px}
+#login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:10}
+#login form{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:24px;width:320px;display:grid;gap:10px}
+#login input{font:inherit;padding:8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.contacts{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin-bottom:12px}
+.ct{border:1px solid var(--line);border-radius:6px;text-align:center;font-size:12px;padding:4px 2px}
+.ct b{display:block;font-size:12px;color:var(--muted);font-weight:600}
+.ct span{display:block;border-radius:4px;margin:3px 2px;padding:1px 0}
+.ct .closed{background:color-mix(in srgb,var(--good) 22%,transparent)} .ct .open{background:color-mix(in srgb,var(--bad) 25%,transparent)}
+.ct .na{color:var(--muted)}
+details summary{cursor:pointer;color:var(--muted);font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.05em}
+</style>
+</head>
+<body>
+
+<div id="login">
+  <form id="loginForm">
+    <strong style="font-size:16px">SGTB Module 4 Dashboard</strong>
+    <span class="sub" style="color:var(--muted)">Sign in with a host service account.</span>
+    <input id="lu" placeholder="User" autocomplete="username" value="oper1">
+    <input id="lp" placeholder="Password" type="password" autocomplete="current-password">
+    <button class="primary" type="submit">Sign in</button>
+    <div id="loginMsg" class="msg"></div>
+  </form>
+</div>
+
+<header>
+  <div>
+    <h1>Smart Grid Test Bench: Module 4 Supervisory Dashboard</h1>
+    <div class="sub">Live data from the host service (ICD-3) <span id="srcNote"></span></div>
+  </div>
+  <div class="spacer"></div>
+  <span class="pill"><span id="connDot" class="dot"></span><span id="connTxt">Not connected</span></span>
+  <span class="pill" id="who">-</span>
+  <button id="logout">Sign out</button>
+</header>
+
+<main>
+  <section class="card span12">
+    <h2>System</h2>
+    <div class="kpis">
+      <div class="kpi"><div class="lbl">Generation (SYS.GEN.P)</div><div class="val"><span id="k_gen">--</span><span class="unit">W</span></div></div>
+      <div class="kpi"><div class="lbl">Consumption (SYS.CONS.P)</div><div class="val"><span id="k_cons">--</span><span class="unit">W</span></div></div>
+      <div class="kpi"><div class="lbl">Balance (SYS.BAL.P)</div><div class="val"><span id="k_bal">--</span><span class="unit">W</span></div></div>
+      <div class="kpi"><div class="lbl">Source frequency (MP-01)</div><div class="val"><span id="k_f">--</span><span class="unit">Hz</span></div></div>
+      <div class="kpi"><div class="lbl">Source current (MP-01)</div><div class="val"><span id="k_i">--</span><span class="unit">A</span></div><div class="note" id="k_ilim"></div></div>
+      <div class="kpi"><div class="lbl">Line drop, branch A (SY1)</div><div class="val"><span id="k_drop">--</span><span class="unit">V</span></div></div>
+    </div>
+  </section>
+
+  <section class="card span8">
+    <h2>Test circuits</h2>
+    <svg id="oneline" viewBox="0 0 860 300" width="100%" role="img" aria-label="One-line diagram of the two test circuits with live values">
+      <!-- 12 V circuit -->
+      <text x="10" y="22" class="muted" font-size="13">12 V circuit</text>
+      <rect class="box" x="10" y="40" width="110" height="60" rx="6"/><text x="65" y="66" text-anchor="middle" font-size="13">12 V source</text><text x="65" y="84" text-anchor="middle" font-size="12" class="muted" id="t_v12">--</text>
+      <line class="wire" x1="120" y1="70" x2="740" y2="70"/>
+      <g><rect class="mp" x="170" y="40" width="190" height="60" rx="6"/><circle id="q_mp01" cx="182" cy="52" r="5" fill="var(--muted)"/><text x="192" y="56" font-size="12" font-weight="600">MP-01  NODE-SRC</text>
+        <text x="182" y="76" font-size="12" id="t_mp01a">--</text><text x="182" y="92" font-size="12" id="t_mp01b">--</text></g>
+      <g><rect class="mp" x="420" y="40" width="190" height="60" rx="6"/><circle id="q_mp29" cx="432" cy="52" r="5" fill="var(--muted)"/><text x="442" y="56" font-size="12" font-weight="600">MP-29  NODE-SY1</text>
+        <text x="432" y="76" font-size="12" id="t_mp29a">--</text><text x="432" y="92" font-size="12" id="t_mp29b">--</text></g>
+      <rect class="box" x="670" y="40" width="170" height="60" rx="6"/><text x="755" y="64" text-anchor="middle" font-size="13">Test load</text><text x="755" y="84" text-anchor="middle" font-size="12" id="t_load12">--</text>
+      <!-- 24 V circuit -->
+      <text x="10" y="142" class="muted" font-size="13">24 V circuit (branch A)</text>
+      <rect class="box" x="10" y="160" width="110" height="60" rx="6"/><text x="65" y="186" text-anchor="middle" font-size="13">24 V source</text><text x="65" y="204" text-anchor="middle" font-size="12" class="muted" id="t_v24">--</text>
+      <line class="wire" x1="120" y1="190" x2="740" y2="190"/>
+      <g><rect class="mp" x="150" y="160" width="160" height="60" rx="6"/><circle id="q_mp04" cx="162" cy="172" r="5" fill="var(--muted)"/><text x="172" y="176" font-size="12" font-weight="600">MP-04  NODE-SRC</text>
+        <text x="162" y="196" font-size="12" id="t_mp04a">--</text><text x="162" y="212" font-size="12" id="t_mp04b">--</text></g>
+      <g><rect class="box" x="335" y="172" width="80" height="36" rx="4"/><text x="375" y="195" text-anchor="middle" font-size="12">Series R</text>
+        <text x="375" y="236" text-anchor="middle" font-size="12" id="t_drop">--</text></g>
+      <g><rect class="mp" x="440" y="160" width="160" height="60" rx="6"/><circle id="q_mp21" cx="452" cy="172" r="5" fill="var(--muted)"/><text x="462" y="176" font-size="12" font-weight="600">MP-21  NODE-SY1</text>
+        <text x="452" y="196" font-size="12" id="t_mp21a">--</text><text x="452" y="212" font-size="12" id="t_mp21b">--</text></g>
+      <rect class="box" x="670" y="160" width="170" height="60" rx="6"/><text x="755" y="184" text-anchor="middle" font-size="13">Test load</text><text x="755" y="204" text-anchor="middle" font-size="12" id="t_load24">--</text>
+      <!-- MP-03 -->
+      <g><rect class="mp" x="10" y="250" width="300" height="40" rx="6"/><circle id="q_mp03" cx="22" cy="262" r="5" fill="var(--muted)"/><text x="32" y="266" font-size="12" font-weight="600">MP-03  function generator input</text>
+        <text x="22" y="283" font-size="12" id="t_mp03">--</text></g>
+      <g><text x="440" y="266" font-size="12" class="muted">Node status</text>
+        <circle id="n_src" cx="446" cy="282" r="5" fill="var(--muted)"/><text x="456" y="286" font-size="12">NODE-SRC (addr 1)</text>
+        <circle id="n_sy1" cx="606" cy="282" r="5" fill="var(--muted)"/><text x="616" y="286" font-size="12">NODE-SY1 (addr 2)</text></g>
+    </svg>
+  </section>
+
+  <section class="card span4">
+    <h2>Active alarms</h2>
+    <table><thead><tr><th>Raised</th><th>Class</th><th>Target</th><th></th></tr></thead><tbody id="alarms"></tbody></table>
+    <div class="msg" id="alarmMsg"></div>
+  </section>
+
+  <section class="card span6">
+    <h2>Power, last 2 minutes</h2>
+    <div class="legend"><span><i style="background:var(--s1)"></i>Generation</span><span><i style="background:var(--s2)"></i>Consumption</span></div>
+    <canvas id="cP" height="220"></canvas>
+  </section>
+
+  <section class="card span6">
+    <h2>Voltage at each measurement point, last 2 minutes</h2>
+    <div class="legend"><span><i style="background:var(--s1)"></i>MP-01</span><span><i style="background:var(--s2)"></i>MP-29</span><span><i style="background:var(--s3)"></i>MP-04</span><span><i style="background:var(--s4)"></i>MP-21</span></div>
+    <canvas id="cV" height="220"></canvas>
+  </section>
+
+  <section class="card span6">
+    <h2>Load control</h2>
+    <div id="auto" class="msg" style="margin:0 0 8px"></div>
+    <div class="legend" style="margin-bottom:6px"><span>Load control unit contacts, bits 0 to 7 (top: commanded, bottom: reported)</span></div>
+    <div id="contacts" class="contacts"></div>
+    <table><thead><tr><th>Load</th><th class="num">P (W)</th><th class="num">I (A)</th><th>Contacts (commanded / reported)</th></tr></thead><tbody id="loads"></tbody></table>
+    <div class="row" style="margin-top:10px">
+      <button id="bShed" class="op">Shed next load</button>
+      <button id="bRestore" class="op">Restore last</button>
+      <button id="bAuto" class="op">Automatic shedding: --</button>
+    </div>
+    <div class="msg" id="cmdMsg"></div>
+  </section>
+
+  <section class="card span6">
+    <h2>Trip events</h2>
+    <table><thead><tr><th>Time</th><th>Node</th><th>Branch</th><th>Capture</th></tr></thead><tbody id="events"></tbody></table>
+    <div class="legend" style="margin-top:10px"><span id="clipTitle">Captured waveform: select an event</span><span><i style="background:var(--s1)"></i>Voltage</span><span><i style="background:var(--s2)"></i>Current</span></div>
+    <canvas id="cClip" height="160"></canvas>
+  </section>
+
+  <section class="card span12">
+    <details><summary>All tags</summary>
+      <table style="margin-top:8px"><thead><tr><th>Tag</th><th class="num">Value</th><th>Unit</th><th>Quality</th></tr></thead><tbody id="tags"></tbody></table>
+    </details>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const WINDOW_S = 120;
+let token = null, role = null, ws = null, live = {}, hist = {}, autoOn = null, selEvent = null, selState = null;
+const TRENDS = ["SYS.GEN.P","SYS.CONS.P","SRC.MAINS.VRMS","SY1.LOAD.VRMS","SRC.SUBMAIN.VRMS","SY1.SUB.VRMS"];
+try { token = sessionStorage.getItem("sgtb_tok"); role = sessionStorage.getItem("sgtb_role"); } catch (e) {}
+
+function css(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function fmt(v, d){ if (v === null || v === undefined || Number.isNaN(v)) return "--"; const t = Number(v).toFixed(d); return /^-0\.?0*$/.test(t) ? t.slice(1) : t; }
+function val(n){ const t = live[n]; return t && t.quality === "good" ? t.value : null; }
+function qual(n){ const t = live[n]; return t ? t.quality : "none"; }
+function hhmmss(ms){ return new Date(ms).toLocaleTimeString(); }
+
+async function api(method, path, body){
+  const r = await fetch(path, {method, headers: Object.assign({"Content-Type":"application/json"}, token ? {Authorization:"Bearer " + token} : {}),
+                               body: body === undefined ? undefined : JSON.stringify(body)});
+  if (r.status === 401) { showLogin("Session ended. Sign in again."); throw new Error("401"); }
+  const data = r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data && data.detail) || r.status);
+  return data;
+}
+
+function showLogin(msg){
+  token = null; try { sessionStorage.removeItem("sgtb_tok"); } catch (e) {}
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  $("loginMsg").textContent = msg || ""; $("login").style.display = "flex";
+}
+
+$("loginForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  try {
+    const r = await api("POST", "/api/login", {user: $("lu").value, password: $("lp").value});
+    token = r.session; role = r.role; $("lp").value = "";
+    try { sessionStorage.setItem("sgtb_tok", token); sessionStorage.setItem("sgtb_role", role); } catch (e) {}
+    start($("lu").value);
+  } catch (e) { $("loginMsg").textContent = e.message === "401" ? "" : "Sign-in failed (" + e.message + ")."; }
+});
+$("logout").addEventListener("click", async () => { try { await api("POST", "/api/logout"); } catch (e) {} showLogin(""); });
+
+function start(user){
+  $("login").style.display = "none";
+  $("who").textContent = (user || "signed in") + " · " + (role || "");
+  document.querySelectorAll("button.op").forEach(b => b.disabled = !(role === "Operator" || role === "Administrator"));
+  connect(); refresh();
+}
+
+function connect(){
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/api/live?session=${encodeURIComponent(token)}`);
+  ws.onopen = () => setConn("good", "Live");
+  ws.onmessage = ev => onLive(JSON.parse(ev.data));
+  ws.onclose = ev => {
+    if (ev.code === 4401) { showLogin("Session ended. Sign in again."); return; }
+    setConn("bad", "Disconnected, retrying"); setTimeout(() => token && connect(), 2000);
+  };
+}
+function setConn(cls, txt){ $("connDot").className = "dot " + cls; $("connTxt").textContent = txt; }
+
+let lastMsg = 0;
+function onLive(m){
+  lastMsg = Date.now();
+  for (const t of m.tags) live[t.name] = t;
+  if (m.auto) setAuto(m.auto);
+  const now = Date.now() / 1000;
+  for (const n of TRENDS) {
+    const a = hist[n] || (hist[n] = []);
+    a.push([now, val(n)]);
+    while (a.length && a[0][0] < now - WINDOW_S) a.shift();
+  }
+  $("srcNote").textContent = m.alarms.length ? `· ${m.alarms.length} active alarm(s)` : "";
+}
+
+function render(){
+  $("k_gen").textContent = fmt(val("SYS.GEN.P"), 3);
+  $("k_cons").textContent = fmt(val("SYS.CONS.P"), 3);
+  $("k_bal").textContent = fmt(val("SYS.BAL.P"), 3);
+  $("k_f").textContent = fmt(val("SRC.MAINS.FREQ"), 2);
+  $("k_i").textContent = fmt(val("SRC.MAINS.IRMS"), 3);
+  $("k_drop").textContent = fmt(val("SY1.LINE.VDROP"), 3);
+  const vi = (p, a, b) => { $(a).textContent = `${fmt(val(p+".VRMS"),2)} V   ${fmt(val(p+".IRMS"),3)} A`; $(b).textContent = `${fmt(val(p+".P"),3)} W   PF ${fmt(val(p+".PF"),3)}`; };
+  vi("SRC.MAINS","t_mp01a","t_mp01b"); vi("SY1.LOAD","t_mp29a","t_mp29b");
+  vi("SRC.SUBMAIN","t_mp04a","t_mp04b"); vi("SY1.SUB","t_mp21a","t_mp21b");
+  $("t_v12").textContent = fmt(val("SRC.MAINS.FREQ"),2) + " Hz";
+  $("t_v24").textContent = fmt(val("SRC.SUBMAIN.FREQ"),2) + " Hz";
+  const ohm = (v, i) => (v === null || i === null) ? "--" : i > 0.002 ? fmt(v / i, 1) + " Ω" : "open";
+  $("t_load12").textContent = ohm(val("SY1.LOAD.VRMS"), val("SY1.LOAD.IRMS"));
+  $("t_load24").textContent = ohm(val("SY1.SUB.VRMS"), val("SY1.SUB.IRMS"));
+  $("t_drop").textContent = `drop ${fmt(val("SY1.LINE.VDROP"),3)} V, loss ${fmt(val("SY1.LINE.PLOSS"),3)} W`;
+  const s = val("SRC.SYNC.VRMS");
+  $("t_mp03").textContent = (s !== null && s < 0.05) ? "disconnected" : `${fmt(s,2)} V   ${fmt(val("SRC.SYNC.FREQ"),2)} Hz`;
+  const dot = (id, tag) => { const q = qual(tag); $(id).setAttribute("fill", q === "good" ? css("--good") : q === "stale" ? css("--warn") : q === "invalid" ? css("--bad") : css("--muted")); };
+  dot("q_mp01","SRC.MAINS.VRMS"); dot("q_mp29","SY1.LOAD.VRMS"); dot("q_mp04","SRC.SUBMAIN.VRMS"); dot("q_mp21","SY1.SUB.VRMS");
+  dot("q_mp03","SRC.SYNC.VRMS"); dot("n_src","SRC.HLTH.SEQ"); dot("n_sy1","SY1.HLTH.SEQ");
+  if (lastMsg && Date.now() - lastMsg > 3000) setConn("stale", "No data for " + Math.round((Date.now() - lastMsg) / 1000) + " s");
+  drawTrend($("cP"), [["SYS.GEN.P","--s1"],["SYS.CONS.P","--s2"]], "W");
+  drawTrend($("cV"), [["SRC.MAINS.VRMS","--s1"],["SY1.LOAD.VRMS","--s2"],["SRC.SUBMAIN.VRMS","--s3"],["SY1.SUB.VRMS","--s4"]], "V");
+  const cmd = val("LCU.CTRL.SHED"), rep = val("LCU.STAT.CONTACTS");
+  const st = (w, b) => w === null ? '<span class="na">--</span>' : (w & (1 << b)) ? '<span class="open">open</span>' : '<span class="closed">closed</span>';
+  $("contacts").innerHTML = [0,1,2,3,4,5,6,7].map(b => `<div class="ct"><b>${b}</b>${st(cmd, b)}${st(rep, b)}</div>`).join("");
+  if ($("tags").closest("details").open) renderTags();
+}
+
+function setupCanvas(c){
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = Number(c.getAttribute("height"));
+  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.height = h + "px"; }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  g.font = "12px Segoe UI, system-ui, sans-serif"; return [g, w, h];
+}
+function axes(g, w, h, lo, hi, xLabels, unit){
+  const L = 52, R = 10, T = 8, B = 22;
+  g.strokeStyle = css("--grid"); g.fillStyle = css("--muted"); g.lineWidth = 1;
+  for (let k = 0; k <= 4; k++) {
+    const y = T + (h - T - B) * k / 4, v = hi - (hi - lo) * k / 4;
+    g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
+    g.textAlign = "right"; g.fillText(v.toFixed(Math.abs(hi - lo) < 1 ? 3 : Math.abs(hi - lo) < 10 ? 2 : 1), L - 6, y + 4);
+  }
+  g.textAlign = "left"; g.fillText(unit, 4, T + 10);
+  g.textAlign = "center";
+  for (const [f, txt] of xLabels) { g.textAlign = f <= 0 ? "left" : f >= 1 ? "right" : "center"; g.fillText(txt, L + (w - L - R) * f, h - 6); }
+  return {L, R, T, B, x: f => L + (w - L - R) * f, y: v => T + (h - T - B) * (hi - v) / (hi - lo)};
+}
+function range(vals){
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (!isFinite(lo)) return [0, 1];
+  const pad = Math.max((hi - lo) * 0.15, Math.abs(hi) * 0.02, 0.01);
+  return [lo - pad, hi + pad];
+}
+function drawTrend(c, series, unit){
+  const [g, w, h] = setupCanvas(c), now = Date.now() / 1000;
+  const all = series.flatMap(([n]) => (hist[n] || []).map(p => p[1]).filter(v => v !== null));
+  const [lo, hi] = range(all);
+  const A = axes(g, w, h, lo, hi, [[0, "-120 s"], [0.5, "-60 s"], [1, "now"]], unit);
+  g.lineWidth = 2;
+  for (const [n, col] of series) {
+    g.strokeStyle = css(col); g.beginPath(); let pen = false;
+    for (const [t, v] of hist[n] || []) {
+      if (v === null) { pen = false; continue; }
+      const x = A.x(1 - (now - t) / WINDOW_S), y = A.y(v);
+      pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true;
+    }
+    g.stroke();
+  }
+}
+function drawClip(clip){
+  const c = $("cClip"), [g, w, h] = setupCanvas(c);
+  if (!clip) { g.fillStyle = css("--muted"); g.fillText(selState === "stored" ? "No captured waveform for this event." : "Capture is being read from the node...", 10, 20); $("clipTitle").textContent = "Captured waveform"; return; }
+  const n = clip.v.length, fs = clip.sample_rate_hz, t0 = -clip.samples_before_trip / fs * 1000, t1 = (n - clip.samples_before_trip) / fs * 1000;
+  const vmax = Math.max(...clip.v.map(Math.abs), 1e-6), imax = Math.max(...clip.i.map(Math.abs), 1e-6);
+  const A = axes(g, w, h, -1.1, 1.1, [[0, t0.toFixed(0) + " ms"], [(0 - t0) / (t1 - t0), "trip"], [1, t1.toFixed(0) + " ms"]], "p.u.");
+  g.strokeStyle = css("--bad"); g.setLineDash([4, 4]); g.beginPath(); const xt = A.x((0 - t0) / (t1 - t0)); g.moveTo(xt, A.T); g.lineTo(xt, h - A.B); g.stroke(); g.setLineDash([]);
+  for (const [arr, max, col, lw, dash] of [[clip.v, vmax, "--s1", 3, []], [clip.i, imax, "--s2", 1.5, [5, 3]]]) {
+    g.strokeStyle = css(col); g.lineWidth = lw; g.setLineDash(dash); g.beginPath();
+    arr.forEach((v, k) => { const x = A.x(k / (n - 1)), y = A.y(v / max); k ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke(); g.setLineDash([]);
+  }
+  $("clipTitle").textContent = `Captured waveform at ${clip.point}: ${n} samples at ${fs} Hz (peaks ${vmax.toFixed(2)} V, ${imax.toFixed(3)} A)`;
+}
+
+function renderTags(){
+  $("tags").innerHTML = Object.values(live).sort((a, b) => a.name.localeCompare(b.name)).map(t =>
+    `<tr><td>${t.name}</td><td class="num">${t.value === null ? "--" : Number(t.value).toFixed(4)}</td><td>${t.unit || ""}</td><td><span class="dot ${t.quality}"></span> ${t.quality}</td></tr>`).join("");
+}
+
+function setAuto(a){
+  autoOn = a.shedding;
+  $("bAuto").textContent = "Automatic shedding: " + (a.shedding ? "ON" : "OFF");
+  $("auto").textContent = `Controller state: ${a.state}. Source current ${fmt(a.current_a,3)} A, limit ${fmt(a.limit_a,3)} A.` +
+    (a.opened && a.opened.length ? ` Opened: ${a.opened.map(o => "bit " + o.bit + " (" + o.origin + ")").join(", ")}.` : "");
+  $("k_ilim").textContent = a.limit_a ? `shed limit ${fmt(a.limit_a,2)} A` : "";
+}
+
+async function refresh(){
+  if (!token) return;
+  try {
+    const s = await api("GET", "/api/snapshot");
+    setAuto(s.auto);
+    const op = role === "Operator" || role === "Administrator";
+    $("alarms").innerHTML = s.alarms.length ? s.alarms.map(a =>
+      `<tr class="${a.acked_at ? "" : "alarm-new"}"><td>${hhmmss(a.raised_at)}</td><td>${a.class}</td><td>${a.target}</td>` +
+      `<td>${a.acked_at ? "acked" : op ? `<button data-ack="${a.alarm_id}">Ack</button>` : ""}</td></tr>`).join("")
+      : `<tr><td colspan="4" class="empty">No active alarms</td></tr>`;
+    const L = await api("GET", "/api/loads");
+    $("loads").innerHTML = L.length ? L.map(c => `<tr><td>${c.name} (${c.load_id})</td><td class="num">${fmt(c.p,3)}</td><td class="num">${fmt(c.i,3)}</td>` +
+      `<td>${c.contacts.map(k => `bit ${k.bit}: ${k.commanded} / ${k.reported ?? "--"}`).join("<br>")}</td></tr>`).join("")
+      : `<tr><td colspan="4" class="empty">No load cards</td></tr>`;
+    const E = await api("GET", "/api/events?limit=8");
+    $("events").innerHTML = E.length ? E.map(e => `<tr><td>${hhmmss(e.ts)}</td><td>${e.node}</td><td>${e.branch ?? ""}</td>` +
+      `<td><button data-ev="${e.event_id}">${e.capture_state}</button></td></tr>`).join("")
+      : `<tr><td colspan="4" class="empty">No trip events recorded</td></tr>`;
+    const sel = E.find(e => e.event_id === selEvent);
+    if (E.length && (selEvent === null || (E[0].event_id > lastTop && lastTop !== null))) showEvent(E[0].event_id, E[0].capture_state);
+    else if (sel && sel.capture_state !== selState) showEvent(sel.event_id, sel.capture_state);
+    lastTop = E.length ? E[0].event_id : lastTop;
+  } catch (e) { if (e.message !== "401") $("cmdMsg").textContent = "Refresh failed: " + e.message; }
+}
+let lastTop = null;
+async function showEvent(id, state){
+  selEvent = id; selState = state === undefined ? selState : state;
+  try { const r = await api("GET", "/api/events/" + id); drawClip(r.clip); } catch (e) {}
+}
+
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("button"); if (!b) return;
+  try {
+    if (b.dataset.ack) { await api("POST", `/api/alarms/${b.dataset.ack}/ack`, {confirm: true}); refresh(); }
+    else if (b.dataset.ev) { showEvent(Number(b.dataset.ev)); }
+    else if (b.id === "bShed" || b.id === "bRestore") {
+      $("cmdMsg").textContent = "Sending command...";
+      const r = await api("POST", "/api/commands/shed", {action: b.id === "bShed" ? "next" : "restore_last", confirm: true});
+      $("cmdMsg").textContent = `Command ${r.command_id}: ${r.result}, value 0x${(r.value ?? 0).toString(16).padStart(2,"0")}, ack ${r.ack_ms} ms.`;
+      refresh();
+    } else if (b.id === "bAuto") {
+      const r = await api("PUT", "/api/control/auto", {shedding: !autoOn, confirm: true});
+      $("cmdMsg").textContent = "Automatic shedding " + (r.shedding ? "on." : "off."); refresh();
+    }
+  } catch (e) { if (e.message !== "401") $("cmdMsg").textContent = "Command failed: " + e.message; }
+});
+
+setInterval(render, 250);
+setInterval(refresh, 2000);
+if (token) start(""); else showLogin("");
+</script>
+</body>
+</html>
