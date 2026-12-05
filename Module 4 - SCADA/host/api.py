@@ -2,7 +2,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-30
+Modified:  2026-12-04
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -36,7 +36,7 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 
 from historian import GOOD, QUALITY
 
@@ -569,6 +569,12 @@ def create_app(poller, admin_password=None):
                 del sessions[t]
         audit(s["user"], "user deleted", row[0]["name"], row[0]["role"], None)
         return {}
+
+    # ------------------------------------------------------------- dashboard
+    @app.get("/dash", include_in_schema=False)
+    def dashboard():
+        """return browser dashboard (client of ICD-3; login is done by page itself)."""
+        return FileResponse(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html"))
 
     # --------------------------------------------------------------- shutdown
     @app.post("/api/shutdown")
