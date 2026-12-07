@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-27
-Modified:  2026-11-30
+Modified:  2026-12-05
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -83,7 +83,7 @@ def main():
     """run test."""
     os.environ.pop("PYTHONUNBUFFERED", None)  # tools run w/ default output buffering, as at bench
     tmp = Path(tempfile.mkdtemp(prefix="sgtb-tools-"))
-    sim = subprocess.Popen([str(ROOT / "build" / "simnode"), "--seg1", S1, "--seg2", S2],
+    sim = subprocess.Popen([str(ROOT / "build" / "simnode"), "--seg1", S1, "--seg2", S2, "--unwired"],
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def cmd(c):
@@ -184,7 +184,19 @@ def main():
         out = read_until(c7, "waiting for restoration")
         cmd("load medium")
         out += read_rest(c7)
-        check(c7.returncode == 0 and "6 criteria passed, 0 not passed" in out, "client Case 7: seven steps in order, paced, then restored in reverse\n" + out[-900:])
+        check(c7.returncode == 0 and "7 criteria passed, 0 not passed" in out and "each of the seven steps issued" in out,
+              "client Case 7, contacts not wired: seven steps in order, paced, then restored in reverse\n" + out[-900:])
+        cmd("contacts wired")
+        cmd("load high")
+        time.sleep(0.8)
+        c7 = subprocess.Popen([sys.executable, str(ROOT / "tools" / "icd3_client.py"), "--url", URL, "case7", "--i-medium", f"{i_med:.4f}",
+                               "--i-high", f"{i_high:.4f}", "--no-prompt"], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        out = read_until(c7, "waiting for restoration")
+        cmd("load medium")
+        out += read_rest(c7)
+        check(c7.returncode == 0 and "8 criteria passed, 0 not passed" in out and "shedding stopped after 3 of 7 steps" in out,
+              "client Case 7, contacts wired: three steps, held, then restored in reverse\n" + out[-1200:])
+        cmd("contacts unwired")
         check(http("GET", "/api/config", token=admin)[1] is not None and cur() > 0 and
               [c for c in http("GET", "/api/config", token=admin)[1] if c["key"] == "i_s_max"][0]["value"] == 2.9, "client Case 7: I_S_MAX left at 2.9 A")
 

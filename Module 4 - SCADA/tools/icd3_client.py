@@ -2,8 +2,8 @@
 """
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
-Created:   2026-11-25
-Modified:  2026-11-29
+Created:   2026-11-27
+Modified:  2026-12-05
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -225,7 +225,9 @@ def follow_shed(api, log, done, timeout):
         cmd, con = int(tags["LCU.CTRL.SHED"]["value"]), int(tags["LCU.STAT.CONTACTS"]["value"])
         if cmd != last_cmd:
             steps.append((time.monotonic(), cmd))
-            log(f"shed command 0x{cmd:02X}  (controller state: {snap['auto']['state']})")
+            a = snap["auto"]
+            cur = "stale" if a["current_a"] is None else f"{a['current_a']:.3f} A"
+            log(f"shed command 0x{cmd:02X}  (controller state: {a['state']}; source current {cur}, limit {a['limit_a']:.3f} A)")
             last_cmd = cmd
         if con != last_con:
             log(f"contacts reported 0x{con:02X}")
@@ -244,14 +246,41 @@ def cmd_case7(args, log):
     log.verdict(code == 200, "limit accepted")
     code, r = api.call("PUT", "/api/control/auto", {"shedding": True, "confirm": True})
     log(f"automatic shedding enabled: {code} {r}")
-    steps = follow_shed(api, log, lambda c, k, a: a["state"] == "exhausted" and k == SEQUENCE[-1], 30)
+    hold = {}  # shed command during which controller has waited, and time since
+
+    def stopped(c, k, a):
+        """return True once shedding has stopped: sequence exhausted, or load shed and held for 3 s."""
+        if a["state"] == "exhausted" and k == SEQUENCE[-1]:
+            return True
+        if a["state"] == "waiting" and c and k == c:
+            if hold.get("cmd") != c:
+                hold.update(cmd=c, t=time.monotonic())
+            return time.monotonic() - hold["t"] >= 3.0
+        hold.clear()
+        return False
+
+    steps = follow_shed(api, log, stopped, 30)
     opened = [s for s in steps if s[1]]   # steps that opened a contact
     values = [v for _, v in opened]
     gaps = [b[0] - a[0] for a, b in zip(opened, opened[1:])]
-    log.verdict(values == SEQUENCE, f"contacts opened in sequence order: {[hex(v) for v in values]}; bit 7 not issued (CAP-M4-38)")
-    log.verdict(bool(gaps) and min(gaps) >= 0.9, f"no more than one step per second: shortest gap {min(gaps) if gaps else 0:.2f} s")
-    tags, _ = api.tags()
-    log.verdict(int(tags["LCU.STAT.CONTACTS"]["value"]) == SEQUENCE[-1], "stand-in reports each of the seven contacts open (CAP-M4-56)")
+    log.verdict(bool(values) and values == SEQUENCE[:len(values)], f"contacts opened in sequence order: {[hex(v) for v in values]}; bit 7 not issued (CAP-M4-38)")
+    log.verdict(len(values) == 1 or (bool(gaps) and min(gaps) >= 0.9), "no more than one step per second: " +
+                (f"shortest gap {min(gaps):.2f} s" if gaps else "one step only"))
+    tags, snap = api.tags()
+    log.verdict(bool(values) and int(tags["LCU.STAT.CONTACTS"]["value"]) == values[-1], f"stand-in reports each commanded contact open: 0x{int(tags['LCU.STAT.CONTACTS']['value']):02X} (CAP-M4-56)")
+    a = snap["auto"]
+    relieved = a["current_a"] is not None and a["current_a"] <= a["limit_a"]   # true = shed load brought current to limit
+    if relieved:
+        log.verdict(a["state"] == "waiting", f"shedding stopped after {len(values)} of {len(SEQUENCE)} steps: source current {a['current_a']:.3f} A is at or below limit {a['limit_a']:.3f} A")
+        code, cfg = api.call("GET", "/api/config")
+        rt = {c["key"]: c["value"] for c in cfg}
+        wait = rt["restore_margin_s"] + rt["restore_interval_s"] + 2.0
+        log(f"test load unchanged: watching for {wait:g} s (restore margin + restore interval + 2 s)")
+        still = follow_shed(api, log, lambda c, k, a: False, wait)
+        log.verdict(len(still) == 1, "no step restored while load is unchanged (restored step would put current back above limit)")
+    else:
+        log.verdict(values == SEQUENCE and a["state"] == "exhausted", f"each of the seven steps issued; source current {a['current_a']} A still above limit {a['limit_a']:.3f} A "
+                    "(contacts not wired to test load)")
     log("to compare by hand: every command answered within 500 ms on the bus (logic analyzer; tools/store_export.py commands)")
     if not args.no_prompt:
         input("Change the test load to MEDIUM, then press Enter: ")
@@ -259,7 +288,7 @@ def cmd_case7(args, log):
     back = follow_shed(api, log, lambda c, k, a: c == 0 and k == 0 and a["state"] == "idle", 90)
     rvalues = [v for _, v in back][1:]
     rgaps = [b[0] - a[0] for a, b in zip(back[1:], back[2:])]
-    log.verdict(rvalues == SEQUENCE[-2::-1] + [0], f"steps restored in reverse order: {[hex(v) for v in rvalues]}")
+    log.verdict(bool(values) and rvalues == values[-2::-1] + [0], f"steps restored in reverse order: {[hex(v) for v in rvalues]}")
     log(f"restore gaps: {[round(g, 2) for g in rgaps]} s (one step every 5 s is expected)")
     api.call("PUT", "/api/control/auto", {"shedding": False, "confirm": True})
     code, r = api.call("PUT", "/api/config/i_s_max", {"value": 2.9, "confirm": True})

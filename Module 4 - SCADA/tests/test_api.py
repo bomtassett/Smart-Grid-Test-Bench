@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-30
+Modified:  2026-12-05
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -57,7 +57,7 @@ def main():
     """run test."""
     tmp = tempfile.mkdtemp(prefix="sgtb-")
     db = os.path.join(tmp, "hist.db")
-    sim = subprocess.Popen([str(ROOT / "build" / "simnode"), "--seg1", S1, "--seg2", S2],
+    sim = subprocess.Popen([str(ROOT / "build" / "simnode"), "--seg1", S1, "--seg2", S2, "--unwired"],
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def cmd(c):
@@ -221,6 +221,22 @@ def main():
         print(f"restoration complete {dt:.2f} s after the load fell")
         check([v[0] for v in auto2] == [63, 31, 15, 7, 3, 1, 0], "restored in reverse order")
 
+        # ---- same w/ contacts wired to test load: shedding stops once current is @ or below limit
+        cmd("contacts wired")
+        cmd("load high")
+        dt = wait_for(lambda: p.demand.state == "waiting" and p.commanded() == 0x07, 6)
+        time.sleep(1.5)  # longer than restore margin + restore interval
+        st = c.get("/api/snapshot", headers=viewer).json()["auto"]
+        print(f"wired: held at {hex(p.commanded())}, source current {st['current_a']:.3f} A, limit {st['limit_a']:.3f} A, relief {[round(o['relief_a'], 3) for o in st['opened']]} A")
+        check(dt is not None and p.commanded() == 0x07 and st["state"] == "waiting" and st["current_a"] <= st["limit_a"],
+              "wired: three steps bring current to limit; no step restored while load is unchanged")
+        check(all(0.05 < o["relief_a"] < 0.09 for o in st["opened"]), "wired: relief of each step measured (one-eighth of HIGH current)")
+        cmd("load medium")
+        dt = wait_for(lambda: p.commanded() == 0 and p.demand.state == "idle", 8)
+        auto3 = [v[0] for v in con.execute("SELECT value FROM command WHERE origin='automatic' ORDER BY command_id").fetchall()[14:]]
+        check(dt is not None and auto3 == [1, 3, 7, 3, 1, 0], f"wired: restored in reverse order once load fell, w/ no further shedding: {auto3}")
+        cmd("contacts unwired")
+
         # controller is held while source current is stale
         n_before = con.execute("SELECT COUNT(*) FROM command").fetchone()[0]
         cmd("offline 1")
@@ -238,6 +254,7 @@ def main():
         c.put("/api/config/session_timeout_s", headers=oper, json={"value": 1, "confirm": True})
         time.sleep(1.3)
         check(c.post("/api/commands/shed", headers=oper, json={"action": "next", "confirm": True}).status_code == 401, "idle session ended")
+        check(con.execute("SELECT COUNT(*) FROM audit WHERE action='denied' AND user_id='oper1' AND result='session ended (idle)'").fetchone()[0] == 1, "call on ended session is in the audit log")
         _, admin = login("admin", "admin-pass-1")
         c.cookies.clear()
         c.put("/api/config/session_timeout_s", headers=admin, json={"value": 900, "confirm": True})
