@@ -2,7 +2,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-12-04
+Modified:  2026-12-06
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -81,6 +81,7 @@ def create_app(poller, admin_password=None):
     app = FastAPI(title="SGTB supervisory API", version="0.1")
     st = Store(poller.cfg["database"])  # database connection
     sessions = {}                       # sessions, by token
+    ended = {}                          # user of each session ended by timeout, by token (for audit entry)
     slock = threading.Lock()            # lock sessions
     now_ms = poller.hist.now_ms         # host time (ms)
 
@@ -108,6 +109,9 @@ def create_app(poller, admin_password=None):
                 return None
             if time.monotonic() - s["last"] > timeout:
                 del sessions[token]
+                if len(ended) >= 256:
+                    ended.clear()
+                ended[token] = s["user"]
                 return None
             s["last"] = time.monotonic()
             return s
@@ -121,8 +125,13 @@ def create_app(poller, admin_password=None):
         """return dependency that requires role."""
         def dep(request: Request):
             """check session and role of request; return session."""
-            s = session_of(token_of(request))
+            token = token_of(request)
+            s = session_of(token)
             if s is None:
+                with slock:
+                    user = ended.get(token)
+                if user is not None:  # call on session ended by timeout is recorded (CAP-M4-50, CAP-M4-53)
+                    audit(user, "denied", f"{request.method} {request.url.path}", None, None, "session ended (idle)")
                 raise HTTPException(401, "login required")
             if ROLES[s["role"]] < ROLES[role]:
                 audit(s["user"], "denied", f"{request.method} {request.url.path}", None, None, f"needs {role}")

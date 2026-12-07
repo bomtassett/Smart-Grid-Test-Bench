@@ -3,7 +3,7 @@
 THE CITADEL - DEPARTMENT OF ELECTRICAL & COMPUTER ENGINEERING
 Engineer:  Thomas Bassett
 Created:   2026-11-14
-Modified:  2026-11-22
+Modified:  2026-12-06
 
 Project:   Smart Grid Test Bench
 Module:    M4 - Supervisory Control and Data Acquisition (SCADA)
@@ -109,6 +109,37 @@ def main():
         check(e1["SY1.LOAD.E"] < e0["SY1.LOAD.E"] and e1["SY1.SUB.E"] >= e0["SY1.SUB.E"], "energy reset of LOAD only")
         check(struct.unpack(">H", m.read(2, "HR", 102, 1))[0] == 0, "reset register self-clears")
 
+        # 24 V series test resistor: plan's 5 ohm w/ 47 ohm load, then bypass link
+        cmd("series24 5")
+        cmd("load24 47")
+        src, sy1 = poll_node(m, T, "NODE-SRC"), poll_node(m, T, "NODE-SY1")
+        near(src["SRC.SUBMAIN.IRMS"], 24.0 / 52, 0.5, "MP-04 I w/ 5 ohm resistor")
+        near(src["SRC.SUBMAIN.VRMS"] - sy1["SY1.SUB.VRMS"], 5 * 24.0 / 52, 2.0, "line drop across the 5 ohm resistor")
+        cmd("series24 0")
+        src, sy1 = poll_node(m, T, "NODE-SRC"), poll_node(m, T, "NODE-SY1")
+        check(abs(src["SRC.SUBMAIN.VRMS"] - sy1["SY1.SUB.VRMS"]) < 0.02, "no line drop w/ resistor bypassed")
+        cmd("series24 1")
+        cmd("load24 medium")
+
+        # leading power factor: phase angle and reactive power change sign
+        cmd("pf12 0.64")
+        lag = poll_node(m, T, "NODE-SY1")
+        cmd("pf12 0.64 lead")
+        lead = poll_node(m, T, "NODE-SY1")
+        near(lag["SY1.LOAD.ANG"], 50.208, 1.0, "lagging phase angle")
+        near(lead["SY1.LOAD.ANG"], -50.208, 1.0, "leading phase angle")
+        check(lag["SY1.LOAD.Q"] > 0 > lead["SY1.LOAD.Q"] and abs(lag["SY1.LOAD.Q"] + lead["SY1.LOAD.Q"]) < 0.02, "sign of Q follows lag or lead")
+        near(lead["SY1.LOAD.PF"], 0.64, 1.0, "power factor magnitude unchanged")
+        cmd("pf12 1")
+
+        # MP-03 in series in 12 V circuit: source voltage and circuit current
+        cmd("mp03 series")
+        src = poll_node(m, T, "NODE-SRC")
+        near(src["SRC.SYNC.VRMS"], 12.0, 0.3, "MP-03 V in series mode")
+        near(src["SRC.SYNC.IRMS"], 12.0 / 22, 1.0, "MP-03 I in series mode")
+        cmd("mp03 input")
+        check(poll_node(m, T, "NODE-SRC")["SRC.SYNC.IRMS"] < 0.005, "MP-03 back to voltage input")
+
         # calibration write: gain of 1.02 on LOAD current channel is read back and applied
         g = struct.unpack(">HH", struct.pack(">f", 1.02))
         m.write_multiple(2, 110 + 4 * 3, list(g))
@@ -135,6 +166,17 @@ def main():
         check("SRC.MAINS.VRMS" in poll_node(m, T, "NODE-SRC"), "other node unaffected")
         cmd("online 2", 0.1)
         check("SY1.LOAD.VRMS" in poll_node(m, T, "NODE-SY1"), "node back online")
+        # 5 V removed from node: no reply; restored: node restarts (time from 0) and answers
+        cmd("power 2 off", 0.1)
+        try:
+            poll_node(m, T, "NODE-SY1")
+            check(False, "node w/o 5 V answered")
+        except NoReply:
+            check(True, "")
+        cmd("power 2 on", 0.6)
+        back = poll_node(m, T, "NODE-SY1")
+        check(back["SY1.HLTH.TIME"] < 2000, f"node restarted: time {back['SY1.HLTH.TIME']} ms")
+        near(back["SY1.LOAD.IRMS"], 12.0 / 22, 0.5, "node measures after restart (calibration back to default)")
         try:
             m.read(2, "IR", 60, 1)
             check(False, "unmapped register read")
